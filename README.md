@@ -1,22 +1,28 @@
-# ATAC: Agent Terminal And Code
+# ATAC
 
-A self-hosted place to run coding agents on your own projects, from a browser, your phone, or a desktop app. Each task runs in its own git worktree, and you review the diff before anything reaches your branch.
+> **Minister:** Are you aware of our ATAC system, 007?
+>
+> **Bond:** ATAC, sir? Automatic Targeting Attack Communicator. Uses an ultra-low frequency coded transmitter to order our submarines to launch ballistic missiles.
+>
+> **Minister:** Wrong, Bond. It's a cloud based workspace for AI coding agents. It stands for Agent Terminal And Code.
+>
+> **Bond:** Oh.
+
+ATAC is a workspace for coding agents that runs in the cloud. Use it from a browser, your phone, or the desktop app. It uses a worktree workflow, which allows you to easily review the changes and spin up preview environments using Docker.
 
 ## Install
 
-On a VPS or your own Linux or Mac machine, one command installs everything ATAC needs (git, Bun, Node.js for the agents, and Docker if you want previews), starts ATAC as a service, and prints a code to pair your first device:
+You can run ATAC on a VPS, your Mac or basically any Linux machine. You can install everything easily via the below command.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/jeffreyvr/atac/main/install.sh | bash
 ```
 
-It asks whether to install Docker and which domain to serve on. With a domain pointed at the server, it sets up https with Caddy, which passkeys and notifications need. `atac pair` adds another device.
+After installation it prints a code to pair your first device.
 
 ### Updates
 
-ATAC installs the newest release and checks for a new one once a day. Settings, About & updates shows what changed and updates with one click: it waits until no agent is working, builds the new version, and restarts. If the new version doesn't start, ATAC goes back to the old one and the data it had before. Pick the Main channel there to get every change on `main` instead of releases. From a shell, `atac update` does the same.
-
-A release is a `vX.Y.Z` tag with a GitHub release; bump `version` in `package.json` to match.
+ATAC installs the newest release and checks for a new one once a day.
 
 ## Run from source
 
