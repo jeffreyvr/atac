@@ -13,14 +13,15 @@ afterAll(() => rmSync(root, { recursive: true, force: true }));
 const origin = join(root, "origin");
 mkdirSync(origin);
 await git(origin, ["init", "-q", "-b", "main"]);
-const release = async (version: string) => {
+// Like the real repo: the first release was tagged v0.1.0, later ones have no v.
+const release = async (version: string, tag: string) => {
   writeFileSync(join(origin, "package.json"), JSON.stringify({ name: "atac", version }));
   await git(origin, ["add", "-A"]);
   await git(origin, ["commit", "-q", "-m", `Release ${version}`]);
-  await git(origin, ["tag", `v${version}`]);
+  await git(origin, ["tag", tag]);
 };
-await release("0.1.0");
-await release("0.2.0");
+await release("0.1.0", "v0.1.0");
+await release("0.2.0", "0.2.0");
 await git(origin, ["commit", "-q", "--allow-empty", "-m", "Unreleased work"]);
 
 async function install(name: string) {
@@ -60,11 +61,12 @@ function tasks() {
   return fake as unknown as TaskManager & { set(s: string): void };
 }
 
-const github = (async (url: string) => {
-  if (url.endsWith("/releases/latest")) return Response.json({ tag_name: "v0.2.0", body: "## What's new\n- Things", html_url: "https://github.com/x/releases/v0.2.0" });
+const githubWithTag = (tag: string) => (async (url: string) => {
+  if (url.endsWith("/releases/latest")) return Response.json({ tag_name: tag, body: "## What's new\n- Things", html_url: "https://github.com/x/releases/v0.2.0" });
   if (url.includes("/compare/")) return Response.json({ ahead_by: 3, html_url: "https://github.com/x/compare", commits: [{ sha: "aaaaaaa1", commit: { message: "Release 0.2.0\n\nbody" } }, { sha: "bbbbbbb2", commit: { message: "Unreleased work" } }] });
   return new Response(null, { status: 404 });
 }) as typeof fetch;
+const github = githubWithTag("0.2.0");
 
 test("versions compare by number, not text", () => {
   expect(newer("0.10.0", "0.9.0")).toBe(true);
@@ -104,6 +106,18 @@ test("an update waits for agents, moves to the new release, backs up the data, a
   const next = new Updater(db, dataDir, t, { appDir: app, install: "service", fetch: github, run, autoCheck: false });
   expect(next.state()).toMatchObject({ version: "0.2.0", last: { from: "0.1.0", to: "0.2.0", result: "updated" } });
   expect(existsSync(join(dataDir, "update.json"))).toBe(false);
+});
+
+test("an update finds the release tag with or without a v", async () => {
+  const { app, dataDir, db } = await install("vtag");
+  let exited = null as number | null;
+  const u = new Updater(db, dataDir, tasks(), { appDir: app, install: "service", fetch: githubWithTag("v0.2.0"), run: runner().run, exit: (c) => (exited = c), autoCheck: false });
+  await u.check();
+  u.start();
+  for (let i = 0; i < 100 && exited === null && u.state().status !== "failed"; i++) await Bun.sleep(20);
+  expect(u.state().error).toBeNull();
+  expect(exited).toBe(75);
+  expect(JSON.parse(readFileSync(join(app, "package.json"), "utf8")).version).toBe("0.2.0");
 });
 
 test("a failed build goes back to the version that was running", async () => {
@@ -151,5 +165,5 @@ test("the Mac app follows releases and points at the new app to download", async
   const u = new Updater(db, dataDir, tasks(), { appDir: app, install: "desktop", fetch: withDmg, run: runner().run, autoCheck: false });
   expect(await u.check()).toMatchObject({ channel: "stable", available: true, latest: { download: "https://github.com/x/ATAC.dmg" } });
   await expect(u.setChannel("main")).rejects.toThrow("releases only");
-  expect(() => u.start()).toThrow("Download the new Mac app");
+  expect(() => u.start()).toThrow("The Mac app updates itself");
 });

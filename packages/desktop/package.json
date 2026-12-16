@@ -5,7 +5,8 @@
   "scripts": {
     "sidecar": "bun scripts/build-sidecar.ts",
     "dev": "bun run sidecar && tauri dev",
-    "build": "bun run --cwd ../web build && bun run sidecar && tauri build"
+    "build": "bun run --cwd ../web build && bun run sidecar && tauri build",
+    "release": "bun run --cwd ../web build && bun run sidecar && tauri build --config '{\"bundle\":{\"createUpdaterArtifacts\":true}}'"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.13.1"

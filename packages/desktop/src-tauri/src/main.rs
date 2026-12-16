@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod updates;
+
 use rand::{distr::Alphanumeric, Rng};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -7,17 +9,21 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
-use tauri_plugin_shell::{process::CommandChild, ShellExt};
+use tauri_plugin_shell::{
+    process::{CommandChild, CommandEvent},
+    ShellExt,
+};
 
 const LOCAL: &str = "local";
 const SIGN_IN_WITH_BROWSER: &str = "/desktop/sign-in-with-browser";
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Serialize, Deserialize, Default, Clone)]
 struct Config {
@@ -42,6 +48,7 @@ struct StartInfo {
 
 struct LocalServer {
     child: CommandChild,
+    exited: mpsc::Receiver<()>,
     port: u16,
     token: String,
 }
@@ -123,6 +130,10 @@ fn go_home(app: &AppHandle, screen: Screen) {
 
 fn build_menu(app: &AppHandle, config: &Config) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::default(app)?;
+    // The first menu is the app's own (ATAC on the Mac); Check for Updates… goes right under About.
+    if let Some(first) = menu.items()?.first().and_then(|item| item.as_submenu().cloned()) {
+        first.insert(&MenuItem::with_id(app, updates::CHECK_FOR_UPDATES, "Check for Updates…", true, None::<&str>)?, 1)?;
+    }
     let server = Submenu::new(app, "Server", true)?;
     let current = config.current.as_deref();
     server.append(&CheckMenuItem::with_id(app, LOCAL, "This computer", true, current == Some(LOCAL), None::<&str>)?)?;
@@ -138,6 +149,9 @@ fn build_menu(app: &AppHandle, config: &Config) -> tauri::Result<Menu<tauri::Wry
 
 fn on_menu(app: &AppHandle, event: MenuEvent) {
     let id = event.id().as_ref();
+    if id == updates::CHECK_FOR_UPDATES {
+        return updates::check_from_menu(app);
+    }
     let screen = if id == LOCAL {
         Screen::Local
     } else if let Some(origin) = id.strip_prefix("server:") {
@@ -191,7 +205,7 @@ fn ensure_local(app: &AppHandle) -> Result<(u16, String), String> {
     let token = random(48);
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let web_dir = app.path().resource_dir().map_err(|e| e.to_string())?.join("web");
-    let (_events, child) = app
+    let (mut events, child) = app
         .shell()
         .sidecar("atac")
         .map_err(|e| e.to_string())?
@@ -202,12 +216,38 @@ fn ensure_local(app: &AppHandle) -> Result<(u16, String), String> {
         .env("ATAC_DESKTOP", "1")
         .spawn()
         .map_err(|e| format!("ATAC couldn't start its server: {e}"))?;
+    let (exited_tx, exited) = mpsc::channel();
+    tauri::async_runtime::spawn(async move {
+        while let Some(event) = events.recv().await {
+            if let CommandEvent::Terminated(_) = event {
+                let _ = exited_tx.send(());
+            }
+        }
+    });
     if !wait_for(port) {
         let _ = child.kill();
         return Err("ATAC's server on this computer didn't start".to_owned());
     }
-    *local = Some(LocalServer { child, port, token: token.clone() });
+    *local = Some(LocalServer { child, exited, port, token: token.clone() });
     Ok((port, token))
+}
+
+/// Asks the server on this computer to shut down with SIGTERM, which it handles by stopping cleanly,
+/// and kills it if it hasn't exited after a few seconds.
+fn stop_local(app: &AppHandle) {
+    let Some(local) = app.state::<AppState>().local.lock().unwrap().take() else { return };
+    if local.exited.try_recv().is_ok() {
+        return;
+    }
+    #[cfg(unix)]
+    {
+        // SAFETY: kill(2) only sends a signal, and the server hasn't exited, so the pid is still its own.
+        unsafe { libc::kill(local.child.pid() as libc::pid_t, libc::SIGTERM) };
+        if local.exited.recv_timeout(STOP_TIMEOUT).is_ok() {
+            return;
+        }
+    }
+    let _ = local.child.kill();
 }
 
 #[tauri::command]
@@ -346,7 +386,10 @@ fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState::default())
+        .manage(updates::Updates::default())
         .invoke_handler(tauri::generate_handler![start, use_local, open_server, sign_in, cancel_sign_in, forget_server])
         .on_menu_event(on_menu)
         .setup(|app| {
@@ -384,6 +427,7 @@ fn main() {
                     false
                 })
                 .build()?;
+            updates::watch(&handle);
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -391,9 +435,8 @@ fn main() {
 
     app.run(|handle, event| {
         if let RunEvent::Exit = event {
-            if let Some(local) = handle.state::<AppState>().local.lock().unwrap().take() {
-                let _ = local.child.kill();
-            }
+            stop_local(handle);
+            updates::install_on_exit(handle);
         }
     });
 }
