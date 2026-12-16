@@ -1,17 +1,39 @@
 import type { AgentInfo, AgentPreset } from "@atac/shared";
-import { ArrowLeft, Bot, Check, Download, LoaderCircle, Pencil, Plus, RefreshCw, SquareTerminal, Trash2 } from "lucide-react";
+import { ArrowLeft, Bot, Check, Download, LoaderCircle, LogIn, Pencil, Plus, RefreshCw, SquareTerminal, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api } from "./api.ts";
+import { api, closeTerminal, type AgentSetup } from "./api.ts";
 import type { AppData } from "./App.tsx";
 import { AgentOptions, Alert, Button, errorMessage, IconButton, Input } from "./components/index.ts";
 import { navigate } from "./router.ts";
+import { TerminalView } from "./TerminalPanel.tsx";
 
 export function ModelsSettings({ app }: { app: AppData }) {
   const [presets, setPresets] = useState<AgentPreset[]>([]);
   const [probing, setProbing] = useState<Set<string>>(new Set());
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [setups, setSetups] = useState<Record<string, AgentSetup>>({});
 
-  useEffect(() => void api.agentPresets().then(setPresets), []);
+  const loadPresets = () => api.agentPresets().then(setPresets);
+  useEffect(() => void loadPresets(), []);
+
+  async function startSetup(id: string) {
+    setErrors(({ [id]: _, ...rest }) => rest);
+    try {
+      const setup = await api.setupAgent(id);
+      setSetups((x) => ({ ...x, [id]: setup }));
+    } catch (e) {
+      setErrors((x) => ({ ...x, [id]: errorMessage(e) }));
+    }
+  }
+
+  async function finishSetup(id: string) {
+    const setup = setups[id];
+    setSetups(({ [id]: _, ...rest }) => rest);
+    if (setup) void closeTerminal(setup.scope, setup.terminal.id).catch(() => {});
+    const agent = await api.refreshAgent(id).catch(() => null);
+    void loadPresets();
+    if (agent?.command) void probe(id);
+  }
 
   async function probe(id: string) {
     setProbing((s) => new Set(s).add(id));
@@ -32,14 +54,26 @@ export function ModelsSettings({ app }: { app: AppData }) {
   async function add(input: { preset?: string; name?: string; command?: string }) {
     const agent = await api.addAgent(input);
     await app.reload();
-    if (agent.command) void probe(agent.id);
+    const preset = presets.find((p) => p.id === input.preset);
+    if (preset?.setup && !preset.installed) void startSetup(agent.id);
+    else if (agent.command) void probe(agent.id);
   }
 
   return (
     <div className="space-y-8">
       <section className="space-y-3">
         {app.agents.map((a) => (
-          <AgentCard key={a.id} agent={a} preset={presets.find((p) => p.id === a.preset)} probing={probing.has(a.id)} error={errors[a.id]} onProbe={() => probe(a.id)} />
+          <AgentCard
+            key={a.id}
+            agent={a}
+            preset={presets.find((p) => p.id === a.preset)}
+            probing={probing.has(a.id)}
+            error={errors[a.id]}
+            onProbe={() => probe(a.id)}
+            setup={setups[a.id]}
+            onSetup={() => startSetup(a.id)}
+            onSetupDone={() => finishSetup(a.id)}
+          />
         ))}
       </section>
 
@@ -56,7 +90,25 @@ export function ModelsSettings({ app }: { app: AppData }) {
   );
 }
 
-function AgentCard({ agent, preset, probing, error, onProbe }: { agent: AgentInfo; preset?: AgentPreset; probing: boolean; error?: string; onProbe(): void }) {
+function AgentCard({
+  agent,
+  preset,
+  probing,
+  error,
+  onProbe,
+  setup,
+  onSetup,
+  onSetupDone,
+}: {
+  agent: AgentInfo;
+  preset?: AgentPreset;
+  probing: boolean;
+  error?: string;
+  onProbe(): void;
+  setup?: AgentSetup;
+  onSetup(): void;
+  onSetupDone(): void;
+}) {
   const [editing, setEditing] = useState(false);
   const [actionError, setActionError] = useState("");
 
@@ -70,6 +122,7 @@ function AgentCard({ agent, preset, probing, error, onProbe }: { agent: AgentInf
   }
 
   const viaNpx = agent.command?.[0] === "npx";
+  const needsSetup = !agent.customCommand && (!agent.command || viaNpx);
   return (
     <div className="space-y-4 rounded-xl border border-border bg-elevated p-4">
       <div className="flex items-start gap-3">
@@ -80,13 +133,30 @@ function AgentCard({ agent, preset, probing, error, onProbe }: { agent: AgentInf
           <div className="text-sm font-medium">{agent.name}</div>
           <div className="truncate font-mono text-xs text-subtle">{agent.command?.join(" ") ?? "Not installed"}</div>
         </div>
+        {preset?.setup && !setup && !needsSetup && <IconButton icon={LogIn} label="Sign in again" size="sm" onClick={onSetup} />}
         <IconButton icon={Pencil} label="Edit" size="sm" onClick={() => setEditing((e) => !e)} />
         <IconButton icon={Trash2} label="Remove" size="sm" variant="danger" onClick={() => act(() => api.removeAgent(agent.id))} />
       </div>
 
       {editing && <EditAgent agent={agent} onDone={() => setEditing(false)} />}
-      {!agent.command && preset && <Alert tone="warning">{preset.install}</Alert>}
-      {viaNpx && !agent.customCommand && preset && <Alert tone="info">Not on this server's PATH, so ATAC runs it with npx. {preset.install}</Alert>}
+      {setup ? (
+        <SetupTerminal agent={agent} setup={setup} onDone={onSetupDone} />
+      ) : (
+        needsSetup &&
+        preset && (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl bg-hover px-3 py-2.5">
+            <p className="min-w-0 flex-1 text-sm text-muted">
+              {!agent.command ? `${agent.name} is not installed on this server.` : `${agent.name} is not installed, so ATAC runs it with npx.`}{" "}
+              {preset.setup ? "Set it up to install it and sign in." : preset.install}
+            </p>
+            {preset.setup && (
+              <Button size="sm" variant="primary" icon={Download} onClick={onSetup}>
+                Set up
+              </Button>
+            )}
+          </div>
+        )
+      )}
 
       {agent.command && (
         <div className="space-y-2">
@@ -113,6 +183,22 @@ function AgentCard({ agent, preset, probing, error, onProbe }: { agent: AgentInf
         </div>
       )}
       <Alert>{error || actionError}</Alert>
+    </div>
+  );
+}
+
+function SetupTerminal({ agent, setup, onDone }: { agent: AgentInfo; setup: AgentSetup; onDone(): void }) {
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-medium text-subtle">Installing and signing in to {agent.name}. Follow the steps in the terminal.</span>
+        <Button size="sm" variant="primary" icon={Check} onClick={onDone}>
+          Done
+        </Button>
+      </div>
+      <div className="flex h-96 flex-col overflow-hidden rounded-xl border border-border bg-bg">
+        <TerminalView taskId={setup.scope} termId={setup.terminal.id} uploads={false} onRemoved={onDone} onClose={onDone} />
+      </div>
     </div>
   );
 }

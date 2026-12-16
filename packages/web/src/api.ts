@@ -74,6 +74,8 @@ export const api = {
   addAgent: (input: { preset?: string; name?: string; command?: string }) => post<AgentInfo>("/api/agents", input),
   updateAgent: (id: string, input: { name?: string; command?: string; defaults?: AgentConfig }) => post<AgentInfo>(`/api/agents/${id}`, input),
   probeAgent: (id: string) => post<AgentInfo>(`/api/agents/${id}/probe`),
+  setupAgent: (id: string) => post<AgentSetup>(`/api/agents/${id}/setup`),
+  refreshAgent: (id: string) => post<AgentInfo>(`/api/agents/${id}/refresh`),
   removeAgent: (id: string) => del(`/api/agents/${id}`),
   projects: () => get<Project[]>("/api/projects"),
   addProject: (path: string, initGit = false) => post<Project>("/api/projects", { path, initGit }),
@@ -137,6 +139,8 @@ export async function saveFileContent(taskId: string, path: string, content: str
 }
 
 type TerminalInfo = import("@atac/shared").TerminalInfo;
+/** A server terminal that installs an agent's CLI and signs in to it. */
+export type AgentSetup = { scope: string; terminal: TerminalInfo };
 export const listTerminals = (taskId: string) => request<TerminalInfo[]>("GET", `/api/tasks/${taskId}/terminals`);
 export const createTerminal = (taskId: string, first = false) => request<TerminalInfo>("POST", `/api/tasks/${taskId}/terminals`, { first });
 export const closeTerminal = (taskId: string, termId: string) => request<{ ok: true }>("DELETE", `/api/tasks/${taskId}/terminals/${termId}`);

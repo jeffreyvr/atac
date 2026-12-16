@@ -26,6 +26,24 @@ async function moveToAtacLocalhost(): Promise<boolean> {
   return true;
 }
 
+/**
+ * The Mac app opens new windows in the browser, but a link without target="_blank" would load the other
+ * site inside the app window instead. Links to other sites become new-window requests here.
+ */
+if ((window as { __ATAC_DESKTOP__?: boolean }).__ATAC_DESKTOP__)
+  document.addEventListener(
+    "click",
+    (e) => {
+      const a = e.target instanceof Element ? e.target.closest<HTMLAnchorElement>("a[href]") : null;
+      if (e.defaultPrevented || !a || a.hasAttribute("download")) return;
+      const url = new URL(a.href, location.href);
+      if (!/^https?:$/.test(url.protocol) || url.origin === location.origin) return;
+      e.preventDefault();
+      window.open(url.href, "_blank", "noopener");
+    },
+    true,
+  );
+
 void moveToAtacLocalhost().then((moved) => {
   if (moved) return;
   if ("serviceWorker" in navigator && isSecureContext) {

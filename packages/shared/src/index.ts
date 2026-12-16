@@ -53,6 +53,8 @@ export type AgentPreset = {
   command: string[] | null;
   installed: boolean;
   install: string;
+  /** Shell line that installs the CLI if needed and starts its sign-in, run in a server terminal. */
+  setup: string | null;
 };
 
 export type TaskEvent = { seq: number; ts: number } & TaskEventData;

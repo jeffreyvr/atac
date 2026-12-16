@@ -110,7 +110,7 @@ bun run --cwd packages/desktop build
 
 The app lands in `packages/desktop/src-tauri/target/release/bundle`: `macos/ATAC.app` and a `.dmg`. `bun run --cwd packages/desktop dev` runs it without packaging.
 
-The icons come from `brand/app-icon.svg`. After changing it, run `bunx tauri icon ../../brand/app-icon.svg -o src-tauri/icons` in `packages/desktop` and keep only the macOS sizes. `brand/` also has the logo and the ATAC wordmark.
+The icons come from `brand/app-icon.svg`. After changing it, run `bunx tauri icon ../../brand/app-icon.svg -o src-tauri/icons` in `packages/desktop` and keep only the macOS sizes. The web app has its own `packages/web/public/icon.svg` and a 180px `apple-touch-icon.png` for iPhone home screens, rendered from that SVG without its rounded corners, since iOS rounds them itself: `bunx tauri icon <square.svg> -o <dir> -p 180`. `brand/` also has the logo and the ATAC wordmark.
 
 ### Releasing the Mac app
 

@@ -20,6 +20,8 @@ type Term = {
   name: string;
   title: string | null;
   shell: Shell | null;
+  /** Typed into the first shell, like a person running it. */
+  command: string | null;
   clients: Set<TerminalClient>;
 };
 
@@ -37,7 +39,7 @@ export class TerminalManager {
     return [...(this.tasks.get(taskId)?.values() ?? [])].map(info);
   }
 
-  create(taskId: string, first = false): TerminalInfo {
+  create(taskId: string, first = false, opts: { name?: string; command?: string } = {}): TerminalInfo {
     if (!this.worktreeOf(taskId)) throw new UserError("This task is closed, so its terminal is gone");
     let terms = this.tasks.get(taskId);
     if (!terms) this.tasks.set(taskId, (terms = new Map()));
@@ -47,7 +49,14 @@ export class TerminalManager {
     const names = new Set([...terms.values()].map((t) => t.name));
     let n = 1;
     while (names.has(`Terminal ${n}`)) n++;
-    const term: Term = { id: randomBytes(6).toString("hex"), name: `Terminal ${n}`, title: null, shell: null, clients: new Set() };
+    const term: Term = {
+      id: randomBytes(6).toString("hex"),
+      name: opts.name ?? `Terminal ${n}`,
+      title: null,
+      shell: null,
+      command: opts.command ?? null,
+      clients: new Set(),
+    };
     terms.set(term.id, term);
     return info(term);
   }
@@ -102,6 +111,16 @@ export class TerminalManager {
     const session = { chunks: [], bytes: 0 } as unknown as Shell;
     const decoder = new TextDecoder();
     term.title = null;
+    // Typed once the shell's startup output goes quiet, so its line editor is reading and echoes it only once.
+    let typing: Timer | undefined;
+    const typeCommand = () => {
+      clearTimeout(typing);
+      typing = setTimeout(() => {
+        if (!term.command || term.shell !== session) return;
+        session.terminal.write(`${term.command}\r`);
+        term.command = null;
+      }, 200);
+    };
     session.terminal = new Bun.Terminal({
       cols,
       rows,
@@ -112,6 +131,7 @@ export class TerminalManager {
         while (session.bytes > SCROLLBACK_BYTES && session.chunks.length > 1) session.bytes -= session.chunks.shift()!.byteLength;
         if (data.includes(0x5d)) for (const m of decoder.decode(data).matchAll(TITLE)) term.title = m[1] || null;
         for (const c of term.clients) c.send(data);
+        if (term.command) typeCommand();
       },
     });
     session.proc = Bun.spawn([shell, "-l"], {

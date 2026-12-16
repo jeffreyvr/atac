@@ -1,6 +1,7 @@
 import type { ClientMessage, ServerMessage, TerminalClientMessage } from "@atac/shared";
 import type { ServerWebSocket } from "bun";
 import { existsSync, mkdirSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, normalize, resolve } from "node:path";
 import { AgentTools } from "./agent-tools.ts";
 import { Publisher } from "./publish.ts";
@@ -39,6 +40,9 @@ export type ServerOptions = {
 };
 
 type AppWsData = { kind: "app"; unsubscribes: Map<string, () => void>; stopTask: () => void; stopAgents: () => void };
+/** Terminal scope for installing and signing in to agent CLIs, outside any task. Shells start in the home folder. */
+const AGENT_SETUP = "agentsetup";
+
 type TerminalWsData = { kind: "terminal"; taskId: string; termId: string; cols: number; rows: number };
 type WsData = AppWsData | TerminalWsData;
 
@@ -67,7 +71,7 @@ export function startServer(opts: ServerOptions) {
   const agentTools: AgentTools = new AgentTools(tasks, previews, publisher, (): string => `http://${loopback}:${previews.serverPort}`);
   tasks.mcpServers = (id) => [agentTools.mcpServer(id)];
   tasks.agentEnv = () => github.agentEnv();
-  const terminals = new TerminalManager((id) => tasks.worktree(id));
+  const terminals = new TerminalManager((id) => (id === AGENT_SETUP ? homedir() : tasks.worktree(id)));
   tasks.subscribe({
     onEvent() {},
     onTask: (t) => void ((t.status === "merged" || t.status === "discarded") && terminals.kill(t.id)),
@@ -168,9 +172,17 @@ export function startServer(opts: ServerOptions) {
       if (req.method === "POST") return json(agents.add({ preset: body.preset, name: body.name, command: body.command }));
     }
     if (path === "/api/agents/presets" && req.method === "GET") return json(agents.presets());
-    if ((m = path.match(/^\/api\/agents\/([\w-]+)(?:\/(probe))?$/))) {
+    if ((m = path.match(/^\/api\/agents\/([\w-]+)(?:\/(probe|setup|refresh))?$/))) {
       const [, id, action] = m as [string, string, string | undefined];
       if (req.method === "POST" && action === "probe") return json(await agents.probe(id));
+      if (req.method === "POST" && action === "setup") {
+        const agent = agents.get(id);
+        return json({ scope: AGENT_SETUP, terminal: terminals.create(AGENT_SETUP, false, { name: agent.name, command: agents.setupCommand(id) }) });
+      }
+      if (req.method === "POST" && action === "refresh") {
+        agents.refresh();
+        return json(agents.get(id));
+      }
       if (req.method === "POST" && !action) return json(agents.update(id, { name: body.name, command: body.command, defaults: body.defaults }));
       if (req.method === "DELETE" && !action) {
         agents.remove(id);
@@ -353,7 +365,7 @@ export function startServer(opts: ServerOptions) {
     }
     if ((m = path.match(/^\/api\/tasks\/(\w+)\/terminals(?:\/(\w+))?$/))) {
       const [, id, termId] = m as [string, string, string | undefined];
-      tasks.getTask(id);
+      if (id !== AGENT_SETUP) tasks.getTask(id);
       if (req.method === "GET" && !termId) return json(terminals.list(id));
       if (req.method === "POST" && !termId) return json(terminals.create(id, body.first === true));
       if (req.method === "DELETE" && termId) {
@@ -497,7 +509,7 @@ export function startServer(opts: ServerOptions) {
           const taskId = url.searchParams.get("task") ?? "";
           const termId = url.searchParams.get("term") ?? "";
           if (!/^\w+$/.test(taskId) || !/^\w+$/.test(termId)) return error("Not found", 404);
-          tasks.getTask(taskId);
+          if (taskId !== AGENT_SETUP) tasks.getTask(taskId);
           const size = (name: string, fallback: number) => Number(url.searchParams.get(name)) || fallback;
           const data: WsData = { kind: "terminal", taskId, termId, cols: size("cols", 80), rows: size("rows", 24) };
           return server.upgrade(req, { data }) ? undefined : error("Upgrade failed", 400);

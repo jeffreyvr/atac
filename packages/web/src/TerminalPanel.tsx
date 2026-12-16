@@ -115,18 +115,21 @@ export function TerminalPanel({ task }: { task: Task }) {
   );
 }
 
-function TerminalView({
+/** One shell. `taskId` is the task, or another terminal scope such as agent setup, which has no uploads. */
+export function TerminalView({
   taskId,
   termId,
-  attachRef,
+  attachRef = { current: () => {} },
   onRemoved,
   onClose,
+  uploads = true,
 }: {
   taskId: string;
   termId: string;
-  attachRef: { current: () => void };
+  attachRef?: { current: () => void };
   onRemoved(id: string): void;
   onClose(id: string): void;
+  uploads?: boolean;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
@@ -168,7 +171,8 @@ function TerminalView({
     const fit = new FitAddon();
     t.loadAddon(fit);
     fitRef.current = fit;
-    t.loadAddon(new WebLinksAddon());
+    // The addon's default opens a blank window and then sets its address, which the Mac app can't hand to the browser.
+    t.loadAddon(new WebLinksAddon((_, uri) => window.open(uri, "_blank", "noopener")));
     term.current = t;
 
     let ws: WebSocket | null = null;
@@ -312,6 +316,7 @@ function TerminalView({
     const el = host.current;
     if (!el) return;
     const onPaste = (e: ClipboardEvent) => {
+      if (!uploads) return;
       const files = [...(e.clipboardData?.files ?? [])];
       if (!files.length) return;
       e.preventDefault();
@@ -356,16 +361,16 @@ function TerminalView({
       <div
         className="relative min-h-0 flex-1 py-2 pr-1 pl-3 sm:py-3 sm:pl-5"
         onClick={() => term.current?.focus()}
-        onDragEnter={(e) => hasFiles(e) && setDragging(true)}
+        onDragEnter={(e) => uploads && hasFiles(e) && setDragging(true)}
         onDragOver={(e) => {
-          if (!hasFiles(e)) return;
+          if (!uploads || !hasFiles(e)) return;
           e.preventDefault();
           e.dataTransfer.dropEffect = "copy";
           setDragging(true);
         }}
         onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDragging(false)}
         onDrop={(e) => {
-          if (!hasFiles(e)) return;
+          if (!uploads || !hasFiles(e)) return;
           e.preventDefault();
           setDragging(false);
           void insertFiles([...e.dataTransfer.files]);
@@ -432,7 +437,7 @@ function TerminalView({
           </div>
         )}
       </div>
-      {touch && status.kind !== "closed" && <TerminalKeys ctrl={ctrl} onKey={key} onAttach={() => picker.current?.click()} />}
+      {touch && status.kind !== "closed" && <TerminalKeys ctrl={ctrl} onKey={key} onAttach={uploads ? () => picker.current?.click() : undefined} />}
     </>
   );
 }

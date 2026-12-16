@@ -15,6 +15,7 @@ import {
 import type { AgentConfig, AgentInfo, AgentPreset } from "@atac/shared";
 import type { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { UserError } from "./errors.ts";
@@ -31,7 +32,28 @@ function claudeCommand(): string[] {
   }
 }
 
-type PresetDef = { id: string; name: string; description: string; bin?: string; args?: string[]; npx?: string; bundled?: () => string[]; install: string };
+type PresetDef = {
+  id: string;
+  name: string;
+  description: string;
+  bin?: string;
+  args?: string[];
+  npx?: string;
+  bundled?: () => string[];
+  install: string;
+  /** Shell line that installs the CLI when it is missing, then starts its sign-in. */
+  setup?: string;
+};
+
+/**
+ * Installs `pkg` unless `bin` is on PATH already, then runs `login`. Uses npm, or Bun where there is no Node,
+ * such as the Mac app's bundled server; Bun's global bin is added to PATH for the sign-in.
+ */
+const npmSetup = (bin: string, pkg: string, login: string) =>
+  `command -v ${bin} >/dev/null || if command -v npm >/dev/null; then npm install -g ${pkg}; elif command -v bun >/dev/null; then bun add -g ${pkg} && export PATH="$HOME/.bun/bin:$PATH"; else echo "Install Node.js to set up this agent"; false; fi && ${login}`;
+
+/** Where installers put CLIs that the server's PATH may not include. */
+const extraBins = () => [join(homedir(), ".local/bin"), join(homedir(), ".bun/bin")].join(":");
 
 const PRESETS: PresetDef[] = [
   {
@@ -40,6 +62,7 @@ const PRESETS: PresetDef[] = [
     description: "Anthropic's Claude, with your Claude plan or API key",
     bundled: claudeCommand,
     install: "Run `claude` once on this server to sign in, or set ANTHROPIC_API_KEY.",
+    setup: npmSetup("claude", "@anthropic-ai/claude-code", "claude"),
   },
   {
     id: "codex",
@@ -48,6 +71,7 @@ const PRESETS: PresetDef[] = [
     bin: "codex-acp",
     npx: "@agentclientprotocol/codex-acp@2.15.0",
     install: "Run `codex login` once on this server, or set OPENAI_API_KEY.",
+    setup: npmSetup("codex", "@openai/codex", "codex login"),
   },
   {
     id: "grok",
@@ -57,6 +81,7 @@ const PRESETS: PresetDef[] = [
     args: ["agent", "stdio"],
     npx: "@xai-official/grok@1.0.112",
     install: "Run `grok` once on this server to sign in.",
+    setup: npmSetup("grok", "@xai-official/grok@1.0.112", "grok"),
   },
   {
     id: "gemini",
@@ -66,6 +91,7 @@ const PRESETS: PresetDef[] = [
     args: ["--acp"],
     npx: "@google/gemini-cli@0.73.0",
     install: "Run `gemini` once on this server to sign in, or set GEMINI_API_KEY.",
+    setup: npmSetup("gemini", "@google/gemini-cli@0.73.0", "gemini"),
   },
   {
     id: "copilot",
@@ -75,6 +101,7 @@ const PRESETS: PresetDef[] = [
     args: ["--acp"],
     npx: "@github/copilot@1.0.125",
     install: "Run `copilot` once on this server to sign in.",
+    setup: npmSetup("copilot", "@github/copilot@1.0.125", "copilot"),
   },
   {
     id: "opencode",
@@ -83,6 +110,7 @@ const PRESETS: PresetDef[] = [
     bin: "opencode",
     args: ["acp"],
     install: "Install it from opencode.ai, then run `opencode auth login`.",
+    setup: npmSetup("opencode", "opencode-ai", "opencode auth login"),
   },
   {
     id: "cursor",
@@ -91,6 +119,7 @@ const PRESETS: PresetDef[] = [
     bin: "cursor-agent",
     args: ["acp"],
     install: "Install it from cursor.com/cli, then run `cursor-agent login`.",
+    setup: "command -v cursor-agent >/dev/null || curl -fsS https://cursor.com/install | bash && PATH=\"$HOME/.local/bin:$PATH\" cursor-agent login",
   },
   {
     id: "qwen",
@@ -100,12 +129,14 @@ const PRESETS: PresetDef[] = [
     args: ["--acp", "--experimental-skills"],
     npx: "@qwen-code/qwen-code@0.30.0",
     install: "Run `qwen` once on this server to sign in.",
+    setup: npmSetup("qwen", "@qwen-code/qwen-code@0.30.0", "qwen"),
   },
 ];
 
 function resolvePreset(def: PresetDef): { command: string[] | null; installed: boolean } {
   if (def.bundled) return { command: def.bundled(), installed: true };
-  if (def.bin && Bun.which(def.bin)) return { command: [def.bin, ...(def.args ?? [])], installed: true };
+  const bin = def.bin && (Bun.which(def.bin) ? def.bin : Bun.which(def.bin, { PATH: extraBins() }));
+  if (bin) return { command: [bin, ...(def.args ?? [])], installed: true };
   if (def.npx) return { command: ["npx", "-y", def.npx, ...(def.args ?? [])], installed: false };
   return { command: null, installed: false };
 }
@@ -146,7 +177,7 @@ export class AgentStore {
   }
 
   presets(): AgentPreset[] {
-    return PRESETS.map((def) => ({ id: def.id, name: def.name, description: def.description, install: def.install, ...resolvePreset(def) }));
+    return PRESETS.map((def) => ({ id: def.id, name: def.name, description: def.description, install: def.install, setup: def.setup ?? null, ...resolvePreset(def) }));
   }
 
   list(): AgentInfo[] {
@@ -163,6 +194,18 @@ export class AgentStore {
     const agent = this.get(id);
     if (!agent.command) throw new UserError(`${agent.name} is not installed on this server. ${PRESETS.find((p) => p.id === agent.preset)?.install ?? ""}`.trim());
     return { id, name: agent.name, command: agent.command };
+  }
+
+  /** The shell line that installs and signs in to this agent's CLI. */
+  setupCommand(id: string): string {
+    const def = PRESETS.find((p) => p.id === this.get(id).preset);
+    if (!def?.setup) throw new UserError("Set this agent up from a terminal on the server");
+    return def.setup;
+  }
+
+  /** Tells clients to read the agents again, since a setup may have put a CLI on PATH. */
+  refresh() {
+    this.changed();
   }
 
   add(input: { preset?: string; name?: string; command?: string }): AgentInfo {
