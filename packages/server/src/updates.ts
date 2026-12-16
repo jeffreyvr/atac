@@ -30,6 +30,8 @@ export function newer(a: string, b: string) {
 
 export class Updater {
   private latest: Latest | null = null;
+  /** The release's tag as GitHub names it, like 0.2.1; older releases had a v in front. */
+  private tag: string | null = null;
   private available = false;
   private checkedAt: number | null = null;
   private checkError: string | null = null;
@@ -132,6 +134,7 @@ export class Updater {
         else if (status !== 200) throw new Error(`GitHub answered ${status}`);
         else {
           const download = body.assets?.find((a) => a.name.endsWith(".dmg"))?.browser_download_url ?? null;
+          this.tag = body.tag_name;
           this.latest = { version: body.tag_name.replace(/^v/, ""), notes: body.body ?? "", url: body.html_url, download };
           this.available = newer(this.latest.version, this.version);
         }
@@ -166,7 +169,7 @@ export class Updater {
 
   start(): UpdateState {
     if (this.opts.install === "checkout") throw new UserError("This ATAC runs from a checkout you manage. Update it with git pull and bun run build.");
-    if (this.opts.install === "desktop") throw new UserError("Download the new Mac app to update ATAC.");
+    if (this.opts.install === "desktop") throw new UserError("The Mac app updates itself. Choose ATAC › Check for Updates… in the menu bar.");
     if (!this.available || !this.latest) throw new UserError("ATAC is up to date");
     if (this.status === "updating" || this.status === "restarting" || this.status === "waiting") return this.state();
     this.error = null;
@@ -214,9 +217,9 @@ export class Updater {
     const latest = this.latest!;
     const from = this.commit!;
     this.status = "updating";
-    const ref = this.channel === "stable" ? `refs/tags/v${latest.version}` : "refs/remotes/origin/main";
     try {
       await this.sh("Downloading", ["git", "fetch", "-q", "--force", "--tags", "origin", "+refs/heads/main:refs/remotes/origin/main"]);
+      const ref = this.channel === "stable" ? await this.releaseRef(latest.version) : "refs/remotes/origin/main";
       await this.sh(`Switching to ${latest.version}`, ["git", "checkout", "-q", "--force", ref]);
       const to = (await this.sh("Switching", ["git", "rev-parse", "HEAD"])).trim();
       await this.build();
@@ -239,6 +242,16 @@ export class Updater {
       this.status = "failed";
       this.step = null;
     }
+  }
+
+  /** Release tags are named 0.2.1, but early ones were v0.1.0, so take whichever exists. */
+  private async releaseRef(version: string) {
+    for (const tag of new Set([this.tag, version, `v${version}`])) {
+      if (!tag) continue;
+      const { code } = await this.run(["git", "rev-parse", "-q", "--verify", `refs/tags/${tag}^{commit}`], this.opts.appDir);
+      if (code === 0) return `refs/tags/${tag}`;
+    }
+    throw new Error(`Couldn't find the tag for release ${version}`);
   }
 
   private async build() {

@@ -90,7 +90,9 @@ export function AboutSettings() {
           {u.status === "waiting" && <p className="text-sm text-muted">Agents are working. ATAC updates as soon as they finish, so no turn gets cut off.</p>}
           {u.status === "restarting" && <p className="text-sm text-muted">ATAC is restarting. This page reloads when it's back.</p>}
           {u.install === "desktop" && (
-            <p className="text-sm text-muted">Open the download, drag ATAC to Applications to replace this version, and open it again. Your projects and tasks stay.</p>
+            <p className="text-sm text-muted">
+              The app updates itself: it asks to relaunch once the update is downloaded, or choose ATAC › Check for Updates… in the menu bar. You can also open the download and drag ATAC to Applications. Your projects and tasks stay.
+            </p>
           )}
           {u.install === "checkout" && (
             <p className="text-sm text-muted">

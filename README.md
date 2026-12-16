@@ -99,7 +99,7 @@ The desktop app either runs its own ATAC on your computer, for projects on that 
 
 To connect to a server, enter its address. Your browser opens the server, where you sign in with your passkey (or pair first) and choose **Sign in the app**. The browser then hands the app a one-time code over `127.0.0.1`, so the app gets its own session without a passkey of its own. The server needs an ATAC new enough to have desktop sign-in.
 
-Download [ATAC.dmg](https://github.com/jeffreyvr/atac/releases/latest/download/ATAC.dmg) for Macs with Apple Silicon, open it, and drag ATAC to Applications. When a new release is out, Settings, About & updates has a Download button. Drag the new app over the old one; your projects and tasks stay in the app's data folder.
+Download [ATAC.dmg](https://github.com/jeffreyvr/atac/releases/latest/download/ATAC.dmg) for Macs with Apple Silicon, open it, and drag ATAC to Applications. The app checks for a new release when it opens and every few hours after, or when you choose **ATAC › Check for Updates…**. It downloads the update in the background and asks to relaunch; the bundled server and web app update with it, and your projects and tasks stay in the app's data folder. Choose **Later** and the update installs the next time you quit ATAC. Relaunching stops the server on this computer cleanly first. When the app is connected to a remote server, the prompt is a system dialog that leaves the page alone, and that server keeps running. Versions before the updater (0.2.1 and older) need one more manual download.
 
 To build it yourself, you need Rust from [rustup.rs](https://rustup.rs) and Xcode's command line tools (`xcode-select --install`). Then, from the repository:
 
@@ -114,7 +114,7 @@ The icons come from `brand/app-icon.svg`. After changing it, run `bunx tauri ico
 
 ### Releasing the Mac app
 
-Publishing a release runs `.github/workflows/desktop-release.yml`, which builds the app on an Apple Silicon runner, signs and notarizes it, and attaches `ATAC.dmg` to the release. A release is an `X.Y.Z` tag (a leading `v` works too), and `version` in `package.json` must match it, since the app takes its version from there. To rebuild the app for a release that already exists, run the workflow by hand with its tag.
+Publishing a release runs `.github/workflows/desktop-release.yml`, which builds the app on an Apple Silicon runner, signs and notarizes it, and attaches `ATAC.dmg` to the release. It also attaches the signed update, `ATAC.app.tar.gz`, and `latest.json`, which the app reads from `releases/latest/download/latest.json`. A release is an `X.Y.Z` tag (a leading `v` works too), and `version` in `package.json` must match it, since the app takes its version from there. To rebuild the app for a release that already exists, run the workflow by hand with its tag.
 
 It needs these repository secrets:
 
@@ -126,6 +126,18 @@ It needs these repository secrets:
 | `APPLE_ID` | The Apple ID email of your developer account |
 | `APPLE_PASSWORD` | An app-specific password from [account.apple.com](https://account.apple.com) |
 | `APPLE_TEAM_ID` | Your 10-character team ID from the developer account's Membership page |
+| `TAURI_SIGNING_PRIVATE_KEY` | The contents of the updater's private key file (see below) |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | The password you gave that key |
+
+The updater only installs updates signed with your key. Make the key pair once, in `packages/desktop`:
+
+```sh
+bun tauri signer generate -w ~/.tauri/atac.key
+```
+
+It asks for a password, then writes the private key to `~/.tauri/atac.key` and the public key to `~/.tauri/atac.key.pub`. Put the contents of `atac.key.pub` in `plugins.updater.pubkey` in `packages/desktop/src-tauri/tauri.conf.json` and commit that. Add the contents of `atac.key` as the `TAURI_SIGNING_PRIVATE_KEY` secret and the password as `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Keep the private key somewhere safe and never commit it: if it's lost, installed apps can't take updates anymore and everyone has to download the app again. The workflow stops if the public key is still the placeholder.
+
+`bun run --cwd packages/desktop build` doesn't make update archives, so it works without the key. `release` does, and needs `TAURI_SIGNING_PRIVATE_KEY` set.
 
 ## Develop
 

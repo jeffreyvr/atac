@@ -11,6 +11,12 @@
     "withGlobalTauri": true,
     "security": { "csp": null }
   },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDAyOUQ1RUIzQjhEMTYwODIKUldTQ1lORzRzMTZkQWpzMmdmUkVtS3BZSzloT1RuNjFRSXorMFFQV2VtcmwxYmdnTCs1SGF0bEkK",
+      "endpoints": ["https://github.com/jeffreyvr/atac/releases/latest/download/latest.json"]
+    }
+  },
   "bundle": {
     "active": true,
     "targets": ["app", "dmg"],
