@@ -1,0 +1,36 @@
+services:
+  web:
+    build: ./preview
+    working_dir: /app
+    volumes:
+      - ../:/app
+      - node_modules:/app/node_modules
+      - web_node_modules:/app/packages/web/node_modules
+      - server_node_modules:/app/packages/server/node_modules
+      - shared_node_modules:/app/packages/shared/node_modules
+      - desktop_node_modules:/app/packages/desktop/node_modules
+    # The UI builds into the container, not the worktree, so no root-owned files end up there; the watcher rebuilds it
+    # when the task changes the web code, so a reload in the Preview tab shows the change.
+    environment:
+      ATAC_WEB_DIR: /tmp/web-dist
+    command:
+      - sh
+      - -c
+      - >-
+        bun install --frozen-lockfile &&
+        cd packages/web && bun run vite build --outDir "$$ATAC_WEB_DIR" --emptyOutDir && cd /app &&
+        (cd packages/web && exec bun run vite build --outDir "$$ATAC_WEB_DIR" --emptyOutDir --watch > /tmp/web-watch.log 2>&1 &) &&
+        exec bun .atac/preview/demo.ts
+
+volumes:
+  node_modules:
+  web_node_modules:
+  server_node_modules:
+  shared_node_modules:
+  desktop_node_modules:
+
+x-atac:
+  preview:
+    service: web
+    port: 7420
+    health: /icon.svg

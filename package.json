@@ -1,0 +1,17 @@
+{
+  "name": "atac",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "bun run --filter '@atac/server' --filter '@atac/web' dev",
+    "build": "bun run --filter '@atac/web' build",
+    "start": "bun packages/server/src/index.ts serve",
+    "pair": "bun packages/server/src/index.ts pair",
+    "test": "bun test packages/server",
+    "typecheck": "bun run --filter '*' typecheck"
+  }
+}

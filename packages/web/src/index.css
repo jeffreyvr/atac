@@ -1,0 +1,181 @@
+@import "tailwindcss";
+@import "@fontsource-variable/inter";
+@import "@fontsource-variable/jetbrains-mono";
+@import "@fontsource/michroma/latin-400.css";
+
+@theme inline {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-brand: "Michroma", var(--font-sans);
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: calc(1.25 / 0.8125);
+
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-elevated: var(--elevated);
+  --color-hover: var(--hover);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-subtle: var(--subtle);
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
+  --color-info: var(--info);
+}
+
+:root,
+[data-mode="dark"] {
+  color-scheme: dark;
+  --success: #4ade80;
+  --warning: #fbbf24;
+  --danger: #f87171;
+  --info: #60a5fa;
+}
+
+[data-mode="light"] {
+  color-scheme: light;
+  --success: #15803d;
+  --warning: #b45309;
+  --danger: #dc2626;
+  --info: #2563eb;
+}
+
+:root,
+[data-palette="graphite"][data-mode="dark"] {
+  --bg: #0a0a0a;
+  --surface: #111111;
+  --elevated: #171717;
+  --hover: #1f1f1f;
+  --border: #232323;
+  --border-strong: #333333;
+  --fg: #f5f5f5;
+  --muted: #a1a1a1;
+  --subtle: #6e6e6e;
+  --accent: #f5f5f5;
+  --accent-fg: #0a0a0a;
+}
+[data-palette="graphite"][data-mode="light"] {
+  --bg: #ffffff;
+  --surface: #f7f7f7;
+  --elevated: #ffffff;
+  --hover: #ededed;
+  --border: #e6e6e6;
+  --border-strong: #d4d4d4;
+  --fg: #0a0a0a;
+  --muted: #555555;
+  --subtle: #8f8f8f;
+  --accent: #0a0a0a;
+  --accent-fg: #ffffff;
+}
+
+[data-palette="slate"][data-mode="dark"] {
+  --bg: #131519;
+  --surface: #181b20;
+  --elevated: #1e2228;
+  --hover: #262b33;
+  --border: #2a2f37;
+  --border-strong: #3a414c;
+  --fg: #e7eaf0;
+  --muted: #9aa3b2;
+  --subtle: #687182;
+  --accent: #5b9bff;
+  --accent-fg: #ffffff;
+}
+[data-palette="slate"][data-mode="light"] {
+  --bg: #fbfcfd;
+  --surface: #f2f4f7;
+  --elevated: #ffffff;
+  --hover: #e7ebf0;
+  --border: #dfe3ea;
+  --border-strong: #c9d0da;
+  --fg: #0f172a;
+  --muted: #4b5565;
+  --subtle: #8a93a3;
+  --accent: #2563eb;
+  --accent-fg: #ffffff;
+}
+
+[data-palette="sand"][data-mode="dark"] {
+  --bg: #151311;
+  --surface: #1b1916;
+  --elevated: #221f1b;
+  --hover: #2b2722;
+  --border: #2f2b25;
+  --border-strong: #423c34;
+  --fg: #efe9e1;
+  --muted: #aaa196;
+  --subtle: #786f65;
+  --accent: #eb8a55;
+  --accent-fg: #1a1009;
+}
+[data-palette="sand"][data-mode="light"] {
+  --bg: #fcfaf7;
+  --surface: #f5f1eb;
+  --elevated: #ffffff;
+  --hover: #ece6dd;
+  --border: #e5ded3;
+  --border-strong: #d4cbbd;
+  --fg: #1f1a14;
+  --muted: #5c5449;
+  --subtle: #978d80;
+  --accent: #c2602b;
+  --accent-fg: #ffffff;
+}
+
+body {
+  @apply bg-bg font-sans text-fg;
+  font-feature-settings: "cv11", "ss01";
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* iOS zooms into fields under 16px, so smaller text sizes leave fields on touch screens at 16px. */
+@media (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: max(16px, 1rem) !important;
+  }
+}
+
+[data-smooth="true"] body {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.font-mono {
+  font-variant-ligatures: none;
+}
+
+::selection {
+  background: color-mix(in oklab, var(--accent) 30%, transparent);
+}
+
+.safe-bottom {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+/*
+ * On an iPhone home screen app the status bar is translucent and the page starts under it, while
+ * 100% height leaves out the status bar's height, so the bottom of the screen stayed empty. A
+ * fixed root always fills the screen, and .safe-top keeps content below the status bar.
+ */
+#root {
+  position: fixed;
+  inset: 0;
+  overflow-y: auto;
+}
+
+@media (display-mode: standalone) {
+  #root {
+    bottom: auto;
+    height: var(--app-height, 100%);
+  }
+}
+
+.safe-top {
+  padding-top: env(safe-area-inset-top);
+}

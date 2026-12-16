@@ -1,0 +1,168 @@
+import type { TerminalInfo, TerminalServerMessage } from "@atac/shared";
+import type { Subprocess } from "bun";
+import { randomBytes } from "node:crypto";
+import { UserError } from "./errors.ts";
+
+const SCROLLBACK_BYTES = 256 * 1024;
+const MAX_PER_TASK = 20;
+
+export type TerminalClient = { send(data: string | Uint8Array): unknown };
+
+type Shell = {
+  proc: Subprocess;
+  terminal: Bun.Terminal;
+  chunks: Uint8Array[];
+  bytes: number;
+};
+
+type Term = {
+  id: string;
+  name: string;
+  title: string | null;
+  shell: Shell | null;
+  clients: Set<TerminalClient>;
+};
+
+const clamp = (n: number, max: number) => Math.min(max, Math.max(1, Math.floor(Number(n) || 0))) || 1;
+const control = (client: TerminalClient, msg: TerminalServerMessage) => client.send(JSON.stringify(msg));
+/** OSC 0 (icon and title) or OSC 2 (title), ended by BEL or ST. */
+const TITLE = /\x1b\][02];([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
+
+export class TerminalManager {
+  private tasks = new Map<string, Map<string, Term>>();
+
+  constructor(private worktreeOf: (taskId: string) => string | null) {}
+
+  list(taskId: string): TerminalInfo[] {
+    return [...(this.tasks.get(taskId)?.values() ?? [])].map(info);
+  }
+
+  create(taskId: string, first = false): TerminalInfo {
+    if (!this.worktreeOf(taskId)) throw new UserError("This task is closed, so its terminal is gone");
+    let terms = this.tasks.get(taskId);
+    if (!terms) this.tasks.set(taskId, (terms = new Map()));
+    const existing = terms.values().next().value;
+    if (first && existing) return info(existing);
+    if (terms.size >= MAX_PER_TASK) throw new UserError(`A task can have at most ${MAX_PER_TASK} terminals`);
+    const names = new Set([...terms.values()].map((t) => t.name));
+    let n = 1;
+    while (names.has(`Terminal ${n}`)) n++;
+    const term: Term = { id: randomBytes(6).toString("hex"), name: `Terminal ${n}`, title: null, shell: null, clients: new Set() };
+    terms.set(term.id, term);
+    return info(term);
+  }
+
+  attach(taskId: string, termId: string, client: TerminalClient, cols: number, rows: number): void {
+    const cwd = this.worktreeOf(taskId);
+    if (!cwd) return void control(client, { type: "exit", reason: "closed", code: null });
+    const term = this.tasks.get(taskId)?.get(termId);
+    if (!term) return void control(client, { type: "exit", reason: "removed", code: null });
+    const fresh = !term.shell;
+    if (!term.shell) term.shell = this.spawn(term, cwd, clamp(cols, 1000), clamp(rows, 500));
+    else term.shell.terminal.resize(clamp(cols, 1000), clamp(rows, 500));
+    const shell = term.shell;
+    term.clients.add(client);
+    control(client, { type: "attached", fresh, replay: shell.chunks.length > 0 });
+    if (shell.chunks.length) client.send(concat(shell.chunks, shell.bytes));
+  }
+
+  detach(taskId: string, termId: string, client: TerminalClient) {
+    this.tasks.get(taskId)?.get(termId)?.clients.delete(client);
+  }
+
+  input(taskId: string, termId: string, data: string | Uint8Array) {
+    this.tasks.get(taskId)?.get(termId)?.shell?.terminal.write(data);
+  }
+
+  resize(taskId: string, termId: string, cols: number, rows: number) {
+    this.tasks.get(taskId)?.get(termId)?.shell?.terminal.resize(clamp(cols, 1000), clamp(rows, 500));
+  }
+
+  close(taskId: string, termId: string) {
+    const terms = this.tasks.get(taskId);
+    const term = terms?.get(termId);
+    if (!terms || !term) return;
+    terms.delete(termId);
+    end(term, "removed");
+  }
+
+  kill(taskId: string, reason: "closed" | "shutdown" = "closed") {
+    const terms = this.tasks.get(taskId);
+    if (!terms) return;
+    this.tasks.delete(taskId);
+    for (const term of terms.values()) end(term, reason);
+  }
+
+  shutdown() {
+    for (const id of [...this.tasks.keys()]) this.kill(id, "shutdown");
+  }
+
+  private spawn(term: Term, cwd: string, cols: number, rows: number): Shell {
+    const shell = process.env.SHELL || "bash";
+    const session = { chunks: [], bytes: 0 } as unknown as Shell;
+    const decoder = new TextDecoder();
+    term.title = null;
+    session.terminal = new Bun.Terminal({
+      cols,
+      rows,
+      name: "xterm-256color",
+      data: (_, data) => {
+        session.chunks.push(data);
+        session.bytes += data.byteLength;
+        while (session.bytes > SCROLLBACK_BYTES && session.chunks.length > 1) session.bytes -= session.chunks.shift()!.byteLength;
+        if (data.includes(0x5d)) for (const m of decoder.decode(data).matchAll(TITLE)) term.title = m[1] || null;
+        for (const c of term.clients) c.send(data);
+      },
+    });
+    session.proc = Bun.spawn([shell, "-l"], {
+      cwd,
+      // A new session makes the PTY the shell's controlling terminal, which job control and Ctrl+C need.
+      detached: true,
+      env: shellEnv(),
+      terminal: session.terminal,
+    });
+    void session.proc.exited.then((code) => {
+      if (term.shell !== session) return;
+      term.shell = null;
+      session.terminal.close();
+      for (const c of term.clients) control(c, { type: "exit", reason: "exited", code });
+    });
+    return session;
+  }
+}
+
+const info = (t: Term): TerminalInfo => ({ id: t.id, name: t.name, title: t.title });
+
+function end(term: Term, reason: "closed" | "removed" | "shutdown") {
+  for (const c of term.clients) control(c, { type: "exit", reason, code: null });
+  term.clients.clear();
+  const shell = term.shell;
+  term.shell = null;
+  if (!shell) return;
+  // The shell leads its own process group, so this hangs up its jobs too, like closing a terminal window.
+  hangUp(shell.proc, "SIGHUP");
+  // Closing the PTY first would let bash read EOF and exit without passing the hangup to its jobs.
+  void shell.proc.exited.then(() => shell.terminal.close());
+  setTimeout(() => shell.proc.exitCode === null && hangUp(shell.proc, "SIGKILL"), 2000).unref();
+}
+
+function hangUp(proc: Subprocess, signal: NodeJS.Signals) {
+  try {
+    process.kill(-proc.pid, signal);
+  } catch {
+    proc.kill(signal);
+  }
+}
+
+function concat(chunks: Uint8Array[], bytes: number) {
+  const out = new Uint8Array(bytes);
+  let at = 0;
+  for (const c of chunks) out.set(c, at), (at += c.byteLength);
+  return out;
+}
+
+const shellEnv = () => ({
+  ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("ATAC_"))),
+  TERM: "xterm-256color",
+  COLORTERM: "truecolor",
+});

@@ -1,0 +1,9 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.atac-data/
+packages/desktop/src-tauri/target/
+packages/desktop/src-tauri/binaries/
+.amp/in/
+packages/desktop/src-tauri/gen/
+/packages/web/dist

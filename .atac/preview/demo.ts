@@ -1,0 +1,130 @@
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { startServer } from "../../packages/server/src/server.ts";
+
+const repoRoot = resolve(import.meta.dir, "../..");
+const root = "/tmp/atac-demo";
+const BACK = "http://127.0.0.1:7421";
+rmSync(root, { recursive: true, force: true });
+const localToken = crypto.randomUUID();
+
+const app = startServer({
+  dataDir: join(root, "data"),
+  host: "127.0.0.1",
+  port: 7421,
+  localToken,
+  webDir: process.env.ATAC_WEB_DIR ?? join(repoRoot, "packages/web/dist"),
+  agents: [{ id: "demo", name: "Demo agent", command: [process.execPath, join(repoRoot, "packages/server/test/fake-agent.ts")] }],
+});
+app.github.ghToken = async () => null;
+
+const login = await fetch(`${BACK}/auth/local?token=${localToken}`, { redirect: "manual" });
+const session = login.headers.get("set-cookie")?.match(/atac_session=([^;]+)/)?.[1];
+if (!session) throw new Error("Could not sign in to the demo ATAC");
+const cookie = `atac_session=${session}`;
+
+const api = async (path: string, body: unknown) => {
+  const res = await fetch(BACK + path, { method: "POST", headers: { cookie, origin: BACK, "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(`${path}: ${res.status} ${await res.text()}`);
+  return res.json();
+};
+
+const git = (cwd: string, args: string[]) => {
+  const r = Bun.spawnSync(["git", "-c", "user.name=Demo", "-c", "user.email=demo@example.com", ...args], { cwd });
+  if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+};
+
+const DISTINCT_UPDATED_AT_MS = 2;
+
+const PROJECTS_OLDEST_FIRST: Record<string, string[]> = {
+  atac: [
+    "Some UI things I notice",
+    "I worked on this project via the terminal",
+    "Seems notifications don't work on iPhone",
+    "When I want to merge or push",
+    "Can you think of a mechanism for previews",
+    "Is it possible to have ATAC use skills",
+    "When I merge and push this it fails",
+    "What our workflow does can we improve",
+    "Do you think we should also be able to just work on a branch",
+  ],
+  website: ["Add a changelog page", "Fix the dark mode logo", "Update the pricing page copy"],
+  "mobile-app": ["Add haptics to the tab bar", "Crash when opening settings offline"],
+};
+
+for (const [name, titles] of Object.entries(PROJECTS_OLDEST_FIRST)) {
+  const dir = join(root, "projects", name);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "README.md"), `# ${name}\n`);
+  git(dir, ["init", "-q", "-b", "main"]);
+  git(dir, ["add", "-A"]);
+  git(dir, ["commit", "-q", "-m", "Initial commit"]);
+  git(dir, ["branch", "develop"]);
+  const project = await api("/api/projects", { path: dir });
+  for (const title of titles) {
+    await api("/api/tasks", { projectId: project.id, agentId: "demo", prompt: "", title, start: false });
+    await Bun.sleep(DISTINCT_UPDATED_AT_MS);
+  }
+}
+
+type Socket = { path: string; upstream?: WebSocket; queue: (string | ArrayBuffer | Uint8Array)[] };
+
+function asSameOrigin(headers: Headers, back: string): Headers {
+  headers.delete("host");
+  if (headers.has("origin")) headers.set("origin", back);
+  return headers;
+}
+
+function withSession(headers: Headers, cookie: string): Headers {
+  const others = (headers.get("cookie") ?? "").split(/;\s*/).filter((c) => c && !c.startsWith("atac_session="));
+  headers.set("cookie", [cookie, ...others].join("; "));
+  return headers;
+}
+
+function autoSignInProxy(port: number, back: string, cookie: string) {
+  const backWs = back.replace(/^http/, "ws");
+  Bun.serve<Socket>({
+    hostname: "0.0.0.0",
+    port,
+    async fetch(req, server) {
+      const url = new URL(req.url);
+      if (req.headers.get("upgrade")?.toLowerCase() === "websocket")
+        return server.upgrade(req, { data: { path: url.pathname + url.search, queue: [] } }) ? undefined : new Response("Upgrade failed", { status: 400 });
+      const res = await fetch(back + url.pathname + url.search, {
+        method: req.method,
+        headers: withSession(asSameOrigin(new Headers(req.headers), back), cookie),
+        body: req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer(),
+        redirect: "manual",
+      });
+      const headers = new Headers(res.headers);
+      headers.delete("set-cookie");
+      headers.delete("content-encoding");
+      headers.delete("content-length");
+      return new Response(res.body, { status: res.status, headers });
+    },
+    websocket: {
+      open(ws) {
+        const upstream = new WebSocket(backWs + ws.data.path, { headers: { cookie, origin: back } } as any);
+        upstream.binaryType = "arraybuffer";
+        upstream.onopen = () => {
+          for (const m of ws.data.queue) upstream.send(m);
+          ws.data.queue = [];
+        };
+        upstream.onmessage = (e) => ws.send(e.data as string | ArrayBuffer);
+        upstream.onclose = () => ws.close();
+        ws.data.upstream = upstream;
+      },
+      message(ws, message) {
+        const up = ws.data.upstream;
+        if (up?.readyState === WebSocket.OPEN) up.send(message);
+        else ws.data.queue.push(message);
+      },
+      close(ws) {
+        ws.data.upstream?.close();
+      },
+    },
+  });
+}
+
+autoSignInProxy(7420, BACK, cookie);
+console.log("Demo ATAC is ready on :7420");

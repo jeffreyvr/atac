@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ATAC",
+  "version": "0.1.0",
+  "identifier": "dev.atac.desktop",
+  "build": {
+    "frontendDist": "../connect"
+  },
+  "app": {
+    "windows": [],
+    "withGlobalTauri": true,
+    "security": { "csp": null }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "externalBin": ["binaries/atac"],
+    "resources": { "../../web/dist/": "web/" },
+    "icon": ["icons/icon.png"]
+  }
+}

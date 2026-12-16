@@ -1,0 +1,26 @@
+{
+  "name": "@atac/server",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "atac": "./src/index.ts"
+  },
+  "scripts": {
+    "dev": "bun --watch src/index.ts serve",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "0.117.1",
+    "@agentclientprotocol/sdk": "2.15.0",
+    "@atac/shared": "workspace:*",
+    "@simplewebauthn/server": "14.2.0",
+    "qrcode-terminal": "0.12.0",
+    "web-push": "4.0.0"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/qrcode-terminal": "^0.12.2",
+    "@types/web-push": "^3.6.4",
+    "typescript": "^5.9.3"
+  }
+}

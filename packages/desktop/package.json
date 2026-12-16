@@ -1,0 +1,13 @@
+{
+  "name": "@atac/desktop",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "sidecar": "bun scripts/build-sidecar.ts",
+    "dev": "bun run sidecar && tauri dev",
+    "build": "bun run --cwd ../web build && bun run sidecar && tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.1"
+  }
+}

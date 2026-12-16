@@ -1,0 +1,392 @@
+import type { Preview } from "@atac/shared";
+import type { Server } from "bun";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { SESSION_COOKIE } from "./auth.ts";
+
+const COMPOSE_FILES = [".atac/compose.yaml", ".atac/compose.yml", "compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
+const HEALTH_TIMEOUT_MS = 180_000;
+const CONTAINER_CHECK_EVERY = 3;
+const LOG_LIMIT = 40_000;
+
+export class PreviewError extends Error {}
+
+export type PreviewConfig = { file: string; service: string; port: number; setup: string | null; health: string; services: string[] };
+
+export function readPreviewConfig(dir: string): PreviewConfig | null {
+  for (const rel of COMPOSE_FILES) {
+    const file = join(dir, rel);
+    if (!existsSync(file)) continue;
+    let doc: any;
+    try {
+      doc = Bun.YAML.parse(readFileSync(file, "utf8"));
+    } catch (e) {
+      throw new PreviewError(`${rel} is not valid YAML: ${e instanceof Error ? e.message : e}`);
+    }
+    const p = doc?.["x-atac"]?.preview;
+    if (!p) continue;
+    const services = Object.keys(doc.services ?? {});
+    if (!services.includes(p.service) || !(Number(p.port) > 0))
+      throw new PreviewError(`${rel}: x-atac.preview needs \`service\` (one of ${services.join(", ") || "no services"}) and its container \`port\``);
+    return { file, service: p.service, port: Number(p.port), setup: p.setup ? String(p.setup) : null, health: String(p.health ?? "/"), services };
+  }
+  return null;
+}
+
+type State = {
+  status: "stopped" | "starting" | "running" | "error";
+  url: string | null;
+  error: string | null;
+  hostPort: number | null;
+  proxyPort: number | null;
+  setupDone: boolean;
+  log: string;
+  booting?: Promise<void>;
+};
+
+type Saved = Pick<State, "status" | "url" | "hostPort" | "proxyPort" | "setupDone">;
+
+const project = (taskId: string) => `atac-${taskId}`;
+const randomToken = () => Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("base64url");
+const isLoopback = (host: string) => /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(host);
+
+async function run(cmd: string[], cwd?: string): Promise<{ code: number; out: string }> {
+  const proc = Bun.spawn(cmd, { cwd, stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  return { code, out: out + err };
+}
+
+function page(status: number, title: string, body: string) {
+  const html = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
+<body style="font:15px system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;margin:0;background:#0a0a0a;color:#e5e5e5">
+<div style="max-width:28rem;padding:1.5rem;text-align:center"><h1 style="font-size:18px">${title}</h1><p style="color:#a1a1a1">${body}</p></div>`;
+  return new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+}
+
+export class PreviewManager {
+  private states = new Map<string, State>();
+  private tokens = new Map<string, string>();
+  private codes = new Map<string, { taskId: string; expiresAt: number }>();
+  private listeners = new Map<string, Server<undefined>>();
+  private docker: Promise<string | null> | null = null;
+  private hostPattern: RegExp;
+
+  constructor(
+    private dataDir: string,
+    private opts: {
+      domain?: string;
+      host: string;
+      worktreeOf(taskId: string): string | null;
+    },
+  ) {
+    const suffix = ["atac.localhost", "localhost", opts.domain].filter(Boolean).map((d) => d!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    this.hostPattern = new RegExp(`^([a-f0-9]{12})\\.(?:${suffix.join("|")})(?::\\d+)?$`, "i");
+    mkdirSync(join(dataDir, "previews"), { recursive: true });
+    for (const id of readdirSync(join(dataDir, "previews"))) void this.reattach(id);
+  }
+
+  internalTarget(taskId: string): { local: string; container: { network: string; url: string } | null } | null {
+    const s = this.states.get(taskId);
+    if (s?.status !== "running" || !s.hostPort) return null;
+    const worktree = this.opts.worktreeOf(taskId);
+    let config: PreviewConfig | null = null;
+    try {
+      config = worktree ? readPreviewConfig(worktree) : null;
+    } catch {}
+    return {
+      local: `http://127.0.0.1:${s.hostPort}`,
+      container: config ? { network: `${project(taskId)}_default`, url: `http://${config.service}:${config.port}` } : null,
+    };
+  }
+
+  serverPort = 0;
+
+  matchHost(host: string | null): string | null {
+    return host?.match(this.hostPattern)?.[1]?.toLowerCase() ?? null;
+  }
+
+  checkDocker(): Promise<string | null> {
+    if (this.docker && Date.now() < this.dockerCheckedAt + 10_000) return this.docker;
+    this.dockerCheckedAt = Date.now();
+    this.docker = (async () => {
+      const compose = await run(["docker", "compose", "version"]).catch(() => null);
+      if (!compose) return "Docker isn't installed on the ATAC host.";
+      if (compose.code !== 0) return "Docker Compose isn't installed on the ATAC host.";
+      const info = await run(["docker", "info", "--format", "{{.ServerVersion}}"]);
+      return info.code === 0 ? null : "Docker is installed but not running on the ATAC host.";
+    })();
+    return this.docker;
+  }
+  private dockerCheckedAt = 0;
+
+  private dir(taskId: string) {
+    return join(this.dataDir, "previews", taskId);
+  }
+
+  private save(taskId: string, s: State) {
+    mkdirSync(this.dir(taskId), { recursive: true });
+    const saved: Saved = { status: s.status === "starting" ? "stopped" : s.status === "error" ? "stopped" : s.status, url: s.url, hostPort: s.hostPort, proxyPort: s.proxyPort, setupDone: s.setupDone };
+    writeFileSync(join(this.dir(taskId), "state.json"), JSON.stringify(saved));
+  }
+
+  private appendLog(s: State, text: string) {
+    s.log = (s.log + text).slice(-LOG_LIMIT);
+  }
+
+  private async reattach(taskId: string) {
+    try {
+      const saved = JSON.parse(readFileSync(join(this.dir(taskId), "state.json"), "utf8")) as Saved;
+      const s: State = { ...saved, status: "stopped", error: null, log: "" };
+      this.states.set(taskId, s);
+      if (saved.status !== "running") return;
+      const ps = await run(["docker", "compose", "-p", project(taskId), "ps", "--status", "running", "-q"]);
+      if (ps.code === 0 && ps.out.trim()) {
+        if (s.proxyPort) this.listen(taskId, s.proxyPort);
+        s.status = "running";
+      }
+    } catch {}
+  }
+
+  async get(taskId: string): Promise<Preview> {
+    const dockerError = await this.checkDocker();
+    if (dockerError) return { status: "unavailable", url: null, error: dockerError };
+    const s = this.states.get(taskId);
+    if (s && s.status !== "stopped") return { status: s.status, url: s.url, error: s.error };
+    const worktree = this.opts.worktreeOf(taskId);
+    let config: PreviewConfig | null = null;
+    try {
+      config = worktree ? readPreviewConfig(worktree) : null;
+    } catch (e) {
+      return { status: "error", url: null, error: (e as Error).message };
+    }
+    return config ? { status: "stopped", url: s?.url ?? null, error: null } : { status: "unconfigured", url: null, error: null };
+  }
+
+  lastUserOrigin: URL | null = null;
+
+  async start(taskId: string, origin: URL): Promise<Preview> {
+    this.lastUserOrigin = origin;
+    return this.startFrom(taskId, origin);
+  }
+
+  startForAgent(taskId: string, fallback: URL): Promise<Preview> {
+    return this.startFrom(taskId, this.lastUserOrigin ?? fallback);
+  }
+
+  private async startFrom(taskId: string, origin: URL): Promise<Preview> {
+    const dockerError = await this.checkDocker();
+    if (dockerError) throw new PreviewError(dockerError);
+    const worktree = this.opts.worktreeOf(taskId);
+    if (!worktree) throw new PreviewError("This task is closed");
+    const config = readPreviewConfig(worktree);
+    if (!config) throw new PreviewError("No Compose file in this task has an x-atac.preview block");
+
+    const s: State = this.states.get(taskId) ?? { status: "stopped", url: null, error: null, hostPort: null, proxyPort: null, setupDone: false, log: "" };
+    this.states.set(taskId, s);
+    if (s.status === "starting" || s.status === "running") return this.get(taskId);
+
+    s.url = this.urlFor(taskId, origin, s);
+    s.status = "starting";
+    s.error = null;
+    s.log = "";
+    s.booting = this.boot(taskId, worktree, config, s).catch((e) => {
+      s.status = "error";
+      s.error = e instanceof Error ? e.message : String(e);
+      this.appendLog(s, `\n${s.error}\n`);
+      this.save(taskId, s);
+    });
+    return this.get(taskId);
+  }
+
+  async settled(taskId: string): Promise<Preview> {
+    await this.states.get(taskId)?.booting;
+    return this.get(taskId);
+  }
+
+  private urlFor(taskId: string, origin: URL, s: State): string {
+    if (this.opts.domain) return `${origin.protocol}//${taskId}.${this.opts.domain}`;
+    // Nested under ATAC's own atac.localhost, a preview is the same site as ATAC, so its plain cookie works in the
+    // Preview tab's frame in every browser. Plain localhost is left for browsers that can't resolve atac.localhost.
+    if (origin.hostname === "atac.localhost") return `http://${taskId}.atac.localhost:${this.serverPort}`;
+    if (isLoopback(origin.hostname)) return `http://${taskId}.localhost:${this.serverPort}`;
+    if (isLoopback(this.opts.host))
+      throw new PreviewError(
+        "ATAC only listens on this machine, so it can't give the preview its own address. Set ATAC_PREVIEW_DOMAIN to a wildcard domain, or listen on a reachable address with --host.",
+      );
+    const port = this.listen(taskId, s.proxyPort ?? 0);
+    s.proxyPort = port;
+    return `http://${origin.hostname}:${port}`;
+  }
+
+  private listen(taskId: string, port: number): number {
+    const existing = this.listeners.get(taskId);
+    if (existing) return existing.port!;
+    let server: Server<undefined>;
+    try {
+      server = Bun.serve({ hostname: this.opts.host, port, fetch: (req) => this.proxy(req, taskId) });
+    } catch {
+      server = Bun.serve({ hostname: this.opts.host, port: 0, fetch: (req) => this.proxy(req, taskId) });
+    }
+    this.listeners.set(taskId, server);
+    return server.port!;
+  }
+
+  private async compose(taskId: string, worktree: string, config: PreviewConfig, args: string[], s: State) {
+    const cmd = ["docker", "compose", "-p", project(taskId), "-f", config.file, "-f", join(this.dir(taskId), "override.yaml"), ...args];
+    this.appendLog(s, `$ docker compose ${args.join(" ")}\n`);
+    const r = await run(cmd, worktree);
+    this.appendLog(s, r.out);
+    if (r.code !== 0) throw new PreviewError(`docker compose ${args[0]} failed. See the preview logs.`);
+    return r.out;
+  }
+
+  private async boot(taskId: string, worktree: string, config: PreviewConfig, s: State) {
+    const lines = ["services:"];
+    for (const name of config.services) {
+      lines.push(`  ${JSON.stringify(name)}:`, "    container_name: !reset null");
+      if (name === config.service)
+        lines.push(
+          "    ports: !override",
+          `      - ${JSON.stringify(`127.0.0.1::${config.port}`)}`,
+          "    environment:",
+          `      ATAC_PREVIEW_URL: ${JSON.stringify(s.url)}`,
+        );
+      else lines.push("    ports: !reset []");
+    }
+    mkdirSync(this.dir(taskId), { recursive: true });
+    writeFileSync(join(this.dir(taskId), "override.yaml"), lines.join("\n") + "\n");
+
+    await this.compose(taskId, worktree, config, ["up", "-d", "--build", "--remove-orphans"], s);
+    const port = (await this.compose(taskId, worktree, config, ["port", config.service, String(config.port)], s)).trim().split(":").pop();
+    s.hostPort = Number(port);
+    if (!s.hostPort) throw new PreviewError(`Service ${config.service} doesn't publish port ${config.port}`);
+    if (config.setup && !s.setupDone) {
+      await this.compose(taskId, worktree, config, ["exec", "-T", config.service, "sh", "-c", config.setup], s);
+      s.setupDone = true;
+    }
+    await this.waitHealthy(taskId, s, config);
+    s.status = "running";
+    this.save(taskId, s);
+  }
+
+  private async waitHealthy(taskId: string, s: State, config: PreviewConfig) {
+    const path = config.health;
+    const end = Date.now() + HEALTH_TIMEOUT_MS;
+    let last = "";
+    for (let i = 0; Date.now() < end; i++) {
+      if (s.status !== "starting") throw new PreviewError("The preview was stopped");
+      if (i % CONTAINER_CHECK_EVERY === CONTAINER_CHECK_EVERY - 1) {
+        const ps = await run(["docker", "compose", "-p", project(taskId), "ps", "--status", "running", "-q", config.service]);
+        if (ps.code === 0 && !ps.out.trim()) throw new PreviewError(`The ${config.service} container exited. See the container logs.`);
+      }
+      try {
+        const res = await fetch(`http://127.0.0.1:${s.hostPort}${path}`, { redirect: "manual", signal: AbortSignal.timeout(5000) });
+        await res.body?.cancel();
+        if (res.status < 500) return;
+        last = `HTTP ${res.status}`;
+      } catch (e) {
+        last = e instanceof Error ? e.message : String(e);
+      }
+      await Bun.sleep(1000);
+    }
+    throw new PreviewError(`The app didn't answer ${path} within ${HEALTH_TIMEOUT_MS / 1000}s (last: ${last})`);
+  }
+
+  async stop(taskId: string) {
+    const s = this.states.get(taskId);
+    if (!s) return;
+    s.status = "stopped";
+    s.error = null;
+    const r = await run(["docker", "compose", "-p", project(taskId), "down"]);
+    this.appendLog(s, `$ docker compose down\n${r.out}`);
+    this.save(taskId, s);
+  }
+
+  async destroy(taskId: string) {
+    if (!this.states.has(taskId) && !existsSync(this.dir(taskId))) return;
+    const s = this.states.get(taskId);
+    if (s) s.status = "stopped";
+    this.listeners.get(taskId)?.stop(true);
+    this.listeners.delete(taskId);
+    await run(["docker", "compose", "-p", project(taskId), "down", "-v", "--remove-orphans", "--timeout", "2"]).catch(() => {});
+    this.states.delete(taskId);
+    this.tokens.delete(taskId);
+    rmSync(this.dir(taskId), { recursive: true, force: true });
+  }
+
+  async logs(taskId: string): Promise<string> {
+    const s = this.states.get(taskId);
+    if (!s) return "";
+    const r = await run(["docker", "compose", "-p", project(taskId), "logs", "--no-color", "--tail", "200"]);
+    return `${s.log}${r.out.trim() ? `\n--- container logs ---\n${r.out}` : ""}`;
+  }
+
+  openUrl(taskId: string): string {
+    const s = this.states.get(taskId);
+    if (!s?.url) throw new PreviewError("Start the preview first");
+    const now = Date.now();
+    for (const [c, v] of this.codes) if (v.expiresAt < now) this.codes.delete(c);
+    const code = randomToken();
+    this.codes.set(code, { taskId, expiresAt: now + 60_000 });
+    return `${s.url}/__atac/login?code=${code}`;
+  }
+
+  async proxy(req: Request, taskId: string): Promise<Response> {
+    const url = new URL(req.url);
+    const cookieName = `atac_preview_${taskId}`;
+
+    if (url.pathname === "/__atac/login") {
+      const entry = this.codes.get(url.searchParams.get("code") ?? "");
+      this.codes.delete(url.searchParams.get("code") ?? "");
+      if (!entry || entry.taskId !== taskId || entry.expiresAt < Date.now())
+        return page(401, "This link has expired", "Open the preview again from ATAC.");
+      let token = this.tokens.get(taskId);
+      if (!token) this.tokens.set(taskId, (token = randomToken()));
+      const https = url.protocol === "https:";
+      const headers = new Headers({ location: "/" });
+      headers.append("set-cookie", `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400${https ? "; Secure" : ""}`);
+      // When the preview is on another site than ATAC (such as <task>.localhost next to localhost), its frame in the
+      // Preview tab gets no Lax cookie. A partitioned cookie lives only inside frames on ATAC's page; Chrome and Firefox
+      // honour it, Safari doesn't. Browsers take Secure cookies over https and on *.localhost.
+      if (https || url.hostname === "localhost" || url.hostname.endsWith(".localhost"))
+        headers.append("set-cookie", `${cookieName}=${token}; Path=/; HttpOnly; SameSite=None; Secure; Partitioned; Max-Age=86400`);
+      return new Response(null, { status: 302, headers });
+    }
+
+    const cookies = (req.headers.get("cookie") ?? "").split(/;\s*/).filter(Boolean);
+    const token = this.tokens.get(taskId);
+    if (!token || !cookies.includes(`${cookieName}=${token}`)) return page(401, "Sign in through ATAC", "Open this preview from its task in ATAC.");
+
+    const s = this.states.get(taskId);
+    if (s?.status === "starting") return page(503, "The preview is starting", "Reload in a few seconds.");
+    if (s?.status !== "running" || !s.hostPort) return page(503, "This preview isn't running", "Start it from the task's Preview tab in ATAC.");
+
+    const headers = new Headers(req.headers);
+    const kept = cookies.filter((c) => !c.startsWith(`${SESSION_COOKIE}=`) && !c.startsWith("atac_preview_"));
+    if (kept.length) headers.set("cookie", kept.join("; "));
+    else headers.delete("cookie");
+    headers.set("x-forwarded-proto", url.protocol.slice(0, -1));
+    headers.set("x-forwarded-host", url.host);
+
+    let res: Response;
+    try {
+      res = await fetch(`http://127.0.0.1:${s.hostPort}${url.pathname}${url.search}`, {
+        method: req.method,
+        headers,
+        body: req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer(),
+        redirect: "manual",
+      });
+    } catch {
+      return page(502, "The app isn't answering", "Check the preview logs in ATAC.");
+    }
+    // fetch has already decompressed the body, so its encoding and length headers no longer match.
+    const out = new Headers(res.headers);
+    out.delete("content-encoding");
+    out.delete("content-length");
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers: out });
+  }
+
+  shutdown() {
+    for (const server of this.listeners.values()) server.stop(true);
+  }
+}

@@ -1,0 +1,391 @@
+import {
+  client,
+  ndJsonStream,
+  PROTOCOL_VERSION,
+  type ClientConnection,
+  type McpServer,
+  type ContentBlock,
+  type PermissionOption,
+  type PromptCapabilities,
+  type SessionConfigOption,
+  type SessionUpdate,
+  type StopReason,
+  type ToolCallUpdate,
+} from "@agentclientprotocol/sdk";
+import type { AgentConfig, AgentInfo, AgentPreset } from "@atac/shared";
+import type { Database } from "bun:sqlite";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { UserError } from "./errors.ts";
+import { INLINE_IMAGE_TYPES, type Attachment } from "./uploads.ts";
+
+export type AgentSpec = { id: string; name: string; command: string[] };
+
+function claudeCommand(): string[] {
+  try {
+    const pkg = Bun.resolveSync("@agentclientprotocol/claude-agent-acp/package.json", import.meta.dir);
+    return [process.execPath, join(dirname(pkg), "dist/index.js")];
+  } catch {
+    return ["npx", "-y", "@agentclientprotocol/claude-agent-acp@0.117.1"];
+  }
+}
+
+type PresetDef = { id: string; name: string; description: string; bin?: string; args?: string[]; npx?: string; bundled?: () => string[]; install: string };
+
+const PRESETS: PresetDef[] = [
+  {
+    id: "claude",
+    name: "Claude Code",
+    description: "Anthropic's Claude, with your Claude plan or API key",
+    bundled: claudeCommand,
+    install: "Run `claude` once on this server to sign in, or set ANTHROPIC_API_KEY.",
+  },
+  {
+    id: "codex",
+    name: "Codex",
+    description: "OpenAI's coding agent, with your ChatGPT plan or API key",
+    bin: "codex-acp",
+    npx: "@agentclientprotocol/codex-acp@2.15.0",
+    install: "Run `codex login` once on this server, or set OPENAI_API_KEY.",
+  },
+  {
+    id: "grok",
+    name: "Grok Build",
+    description: "xAI's coding agent, with your SuperGrok or X Premium plan",
+    bin: "grok",
+    args: ["agent", "stdio"],
+    npx: "@xai-official/grok@1.0.112",
+    install: "Run `grok` once on this server to sign in.",
+  },
+  {
+    id: "gemini",
+    name: "Gemini CLI",
+    description: "Google's Gemini, with your Google account or API key",
+    bin: "gemini",
+    args: ["--acp"],
+    npx: "@google/gemini-cli@0.73.0",
+    install: "Run `gemini` once on this server to sign in, or set GEMINI_API_KEY.",
+  },
+  {
+    id: "copilot",
+    name: "GitHub Copilot",
+    description: "GitHub's coding agent, with your Copilot plan",
+    bin: "copilot",
+    args: ["--acp"],
+    npx: "@github/copilot@1.0.125",
+    install: "Run `copilot` once on this server to sign in.",
+  },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    description: "Open source agent for any model provider",
+    bin: "opencode",
+    args: ["acp"],
+    install: "Install it from opencode.ai, then run `opencode auth login`.",
+  },
+  {
+    id: "cursor",
+    name: "Cursor",
+    description: "Cursor's coding agent, with your Cursor plan",
+    bin: "cursor-agent",
+    args: ["acp"],
+    install: "Install it from cursor.com/cli, then run `cursor-agent login`.",
+  },
+  {
+    id: "qwen",
+    name: "Qwen Code",
+    description: "Alibaba's Qwen coding agent",
+    bin: "qwen",
+    args: ["--acp", "--experimental-skills"],
+    npx: "@qwen-code/qwen-code@0.30.0",
+    install: "Run `qwen` once on this server to sign in.",
+  },
+];
+
+function resolvePreset(def: PresetDef): { command: string[] | null; installed: boolean } {
+  if (def.bundled) return { command: def.bundled(), installed: true };
+  if (def.bin && Bun.which(def.bin)) return { command: [def.bin, ...(def.args ?? [])], installed: true };
+  if (def.npx) return { command: ["npx", "-y", def.npx, ...(def.args ?? [])], installed: false };
+  return { command: null, installed: false };
+}
+
+export function splitCommand(line: string): string[] {
+  return [...line.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]!);
+}
+
+export function agentsFromEnv(): AgentSpec[] {
+  return process.env.ATAC_AGENTS ? (JSON.parse(process.env.ATAC_AGENTS) as AgentSpec[]) : [];
+}
+
+type AgentRow = { id: string; name: string; preset: string | null; command: string | null; defaults: string; options: string | null; created_at: number };
+
+export class AgentStore {
+  private listeners = new Set<() => void>();
+
+  constructor(
+    private db: Database,
+    private probeDir: string,
+    seeds: AgentSpec[] = [],
+  ) {
+    if (!db.query("SELECT 1 FROM agents LIMIT 1").get()) this.insert("claude", "Claude Code", "claude", null);
+    for (const s of seeds)
+      db.run(
+        "INSERT INTO agents (id, name, preset, command, defaults, created_at) VALUES (?, ?, NULL, ?, '{}', ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name, command = excluded.command",
+        [s.id, s.name, JSON.stringify(s.command), Date.now()],
+      );
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private changed() {
+    for (const l of this.listeners) l();
+  }
+
+  presets(): AgentPreset[] {
+    return PRESETS.map((def) => ({ id: def.id, name: def.name, description: def.description, install: def.install, ...resolvePreset(def) }));
+  }
+
+  list(): AgentInfo[] {
+    return this.db.query<AgentRow, []>("SELECT * FROM agents ORDER BY created_at, id").all().map(toInfo);
+  }
+
+  get(id: string): AgentInfo {
+    const row = this.db.query<AgentRow, [string]>("SELECT * FROM agents WHERE id = ?").get(id);
+    if (!row) throw new UserError("Unknown agent");
+    return toInfo(row);
+  }
+
+  spec(id: string): AgentSpec {
+    const agent = this.get(id);
+    if (!agent.command) throw new UserError(`${agent.name} is not installed on this server. ${PRESETS.find((p) => p.id === agent.preset)?.install ?? ""}`.trim());
+    return { id, name: agent.name, command: agent.command };
+  }
+
+  add(input: { preset?: string; name?: string; command?: string }): AgentInfo {
+    const def = input.preset ? PRESETS.find((p) => p.id === input.preset) : undefined;
+    if (input.preset && !def) throw new UserError("Unknown preset");
+    const name = input.name?.trim() || def?.name;
+    const command = input.command?.trim() ? splitCommand(input.command) : null;
+    if (!name) throw new UserError("Name the agent");
+    if (!def && !command) throw new UserError("Enter the command that starts the agent");
+    const base = def?.id ?? (name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "agent");
+    let id = base;
+    for (let n = 2; this.db.query("SELECT 1 FROM agents WHERE id = ?").get(id); n++) id = `${base}-${n}`;
+    this.insert(id, name, def?.id ?? null, command);
+    this.changed();
+    return this.get(id);
+  }
+
+  private insert(id: string, name: string, preset: string | null, command: string[] | null) {
+    this.db.run("INSERT INTO agents (id, name, preset, command, defaults, created_at) VALUES (?, ?, ?, ?, '{}', ?)", [
+      id,
+      name,
+      preset,
+      command && JSON.stringify(command),
+      Date.now(),
+    ]);
+  }
+
+  update(id: string, input: { name?: string; command?: string; defaults?: AgentConfig }): AgentInfo {
+    const agent = this.get(id);
+    if (input.name !== undefined) {
+      if (!input.name.trim()) throw new UserError("Name the agent");
+      this.db.run("UPDATE agents SET name = ? WHERE id = ?", [input.name.trim(), id]);
+    }
+    if (input.command !== undefined) {
+      const command = input.command.trim() ? splitCommand(input.command) : null;
+      if (!command && !agent.preset) throw new UserError("Enter the command that starts the agent");
+      this.db.run("UPDATE agents SET command = ?, options = NULL WHERE id = ?", [command && JSON.stringify(command), id]);
+    }
+    if (input.defaults !== undefined) this.db.run("UPDATE agents SET defaults = ? WHERE id = ?", [JSON.stringify(parseConfig(input.defaults)), id]);
+    this.changed();
+    return this.get(id);
+  }
+
+  remove(id: string) {
+    const busy = this.db.query("SELECT 1 FROM tasks WHERE agent_id = ? AND status IN ('running', 'waiting')").get(id);
+    if (busy) throw new UserError("Stop the tasks this agent is working on first");
+    this.db.run("DELETE FROM agents WHERE id = ?", [id]);
+    this.changed();
+  }
+
+  setOptions(id: string, options: SessionConfigOption[]) {
+    this.db.run("UPDATE agents SET options = ? WHERE id = ?", [JSON.stringify(options), id]);
+    this.changed();
+  }
+
+  async probe(id: string): Promise<AgentInfo> {
+    const spec = this.spec(id);
+    mkdirSync(this.probeDir, { recursive: true });
+    const cwd = mkdtempSync(join(this.probeDir, `${id}-`));
+    let timedOut = false;
+    let timer: Timer | undefined;
+    const starting = AgentProcess.start(spec, cwd, { onUpdate() {}, onPermission: async () => null, onExit() {} });
+    starting.then((a) => timedOut && a.kill(), () => {});
+    try {
+      const agent = await Promise.race([
+        starting,
+        new Promise<never>((_, reject) => (timer = setTimeout(() => ((timedOut = true), reject(new Error("it did not answer within 2 minutes"))), 120_000))),
+      ]);
+      agent.kill();
+      this.setOptions(id, agent.configOptions);
+    } catch (e) {
+      throw new UserError(`${spec.name} did not start: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      clearTimeout(timer);
+      rmSync(cwd, { recursive: true, force: true });
+    }
+    return this.get(id);
+  }
+}
+
+function toInfo(r: AgentRow): AgentInfo {
+  const def = PRESETS.find((p) => p.id === r.preset);
+  return {
+    id: r.id,
+    name: r.name,
+    preset: r.preset,
+    command: r.command ? (JSON.parse(r.command) as string[]) : def ? resolvePreset(def).command : null,
+    customCommand: !!r.command,
+    defaults: JSON.parse(r.defaults) as AgentConfig,
+    options: r.options ? (JSON.parse(r.options) as SessionConfigOption[]) : null,
+  };
+}
+
+export function parseConfig(value: unknown): AgentConfig {
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new UserError("Config must be an object");
+  const out: AgentConfig = {};
+  for (const [k, v] of Object.entries(value)) if (typeof v === "string" || typeof v === "boolean") out[k] = v;
+  return out;
+}
+
+export type AgentHandlers = {
+  onUpdate(update: SessionUpdate): void;
+  onPermission(toolCall: ToolCallUpdate, options: PermissionOption[], signal: AbortSignal): Promise<string | null>;
+  onExit(message: string): void;
+};
+
+export class AgentProcess {
+  private replaying = false;
+  configOptions: SessionConfigOption[] = [];
+  promptCapabilities: PromptCapabilities = {};
+
+  private constructor(
+    private proc: Bun.Subprocess<"pipe", "pipe", "pipe">,
+    private conn: ClientConnection,
+    readonly sessionId: string,
+    readonly resumed: boolean,
+  ) {}
+
+  static async start(
+    spec: AgentSpec,
+    cwd: string,
+    handlers: AgentHandlers,
+    resumeSessionId?: string | null,
+    mcpServers: McpServer[] = [],
+    /** Extra environment for the agent, such as GH_TOKEN. */
+    env: Record<string, string> = {},
+  ): Promise<AgentProcess> {
+    const proc = Bun.spawn(spec.command, { cwd, stdin: "pipe", stdout: "pipe", stderr: "pipe", env: { ...process.env, ...env } });
+    let stderrTail = "";
+    (async () => {
+      for await (const chunk of proc.stderr) stderrTail = (stderrTail + new TextDecoder().decode(chunk)).slice(-2000);
+    })();
+
+    const stdin = new WritableStream<Uint8Array>({
+      write(chunk) {
+        proc.stdin.write(chunk);
+        proc.stdin.flush();
+      },
+      close() {
+        proc.stdin.end();
+      },
+    });
+
+    let self: AgentProcess | undefined;
+    const app = client({ name: "atac" })
+      .onNotification("session/update", ({ params }) => {
+        if (params.update.sessionUpdate === "config_option_update" && self) self.configOptions = params.update.configOptions;
+        if (!self?.replaying) handlers.onUpdate(params.update);
+      })
+      .onRequest("session/request_permission", async ({ params, signal }) => {
+        const optionId = await handlers.onPermission(params.toolCall, params.options, signal);
+        return { outcome: optionId ? { outcome: "selected", optionId } : { outcome: "cancelled" } };
+      });
+    const conn = app.connect(ndJsonStream(stdin, proc.stdout));
+    proc.exited.then((code) => {
+      conn.close();
+      handlers.onExit(`Agent exited with code ${code}${stderrTail ? `: ${stderrTail.trim().split("\n").slice(-3).join(" ")}` : ""}`);
+    });
+
+    try {
+      const init = await conn.agent.request("initialize", {
+        protocolVersion: PROTOCOL_VERSION,
+        clientCapabilities: {},
+        clientInfo: { name: "atac", version: "0.1.0" },
+      });
+      if (resumeSessionId && init.agentCapabilities?.loadSession) {
+        // session/load replays history as updates; the event log already holds them.
+        self = new AgentProcess(proc, conn, resumeSessionId, true);
+        self.replaying = true;
+        const loaded = await conn.agent.request("session/load", { sessionId: resumeSessionId, cwd, mcpServers });
+        self.configOptions = loaded.configOptions ?? self.configOptions;
+        self.promptCapabilities = init.agentCapabilities?.promptCapabilities ?? {};
+        self.replaying = false;
+        return self;
+      }
+      const created = await conn.agent.request("session/new", { cwd, mcpServers });
+      self = new AgentProcess(proc, conn, created.sessionId, false);
+      self.configOptions = created.configOptions ?? [];
+      self.promptCapabilities = init.agentCapabilities?.promptCapabilities ?? {};
+      return self;
+    } catch (error) {
+      proc.kill();
+      const detail = stderrTail.trim() ? `\n${stderrTail.trim()}` : "";
+      throw new Error(`${error instanceof Error ? error.message : String(error)}${detail}`);
+    }
+  }
+
+  async setConfig(configId: string, value: string | boolean) {
+    const res = await this.conn.agent.request(
+      "session/set_config_option",
+      typeof value === "boolean" ? { sessionId: this.sessionId, configId, type: "boolean", value } : { sessionId: this.sessionId, configId, value },
+    );
+    this.configOptions = res.configOptions;
+  }
+
+  private briefed = false;
+
+  async prompt(text: string, files: Attachment[] = [], brief?: string): Promise<StopReason> {
+    const blocks = await promptBlocks(text, files, this.promptCapabilities);
+    if (brief && !this.briefed && !this.resumed) blocks.unshift({ type: "text", text: brief });
+    this.briefed = true;
+    const res = await this.conn.agent.request("session/prompt", { sessionId: this.sessionId, prompt: blocks });
+    return res.stopReason;
+  }
+
+  cancel() {
+    void this.conn.agent.notify("session/cancel", { sessionId: this.sessionId });
+  }
+
+  kill() {
+    this.conn.close();
+    this.proc.kill();
+  }
+}
+
+export async function promptBlocks(text: string, files: Attachment[], caps: PromptCapabilities): Promise<ContentBlock[]> {
+  if (!files.length) return [{ type: "text", text }];
+  const list = files.map((f) => `- ${f.path}`).join("\n");
+  const blocks: ContentBlock[] = [{ type: "text", text: `${text ? `${text}\n\n` : ""}Attached files:\n${list}` }];
+  if (caps.image)
+    for (const f of files)
+      if (INLINE_IMAGE_TYPES.includes(f.type))
+        blocks.push({ type: "image", mimeType: f.type, data: Buffer.from(await Bun.file(f.path).arrayBuffer()).toString("base64"), uri: pathToFileURL(f.path).href });
+  for (const f of files) blocks.push({ type: "resource_link", uri: pathToFileURL(f.path).href, name: f.name, mimeType: f.type, size: f.size });
+  return blocks;
+}

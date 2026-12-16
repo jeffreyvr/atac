@@ -1,0 +1,880 @@
+import type { ContentBlock, ToolCallContent } from "@agentclientprotocol/sdk";
+import type { PromptAttachment, Task, TaskEvent } from "@atac/shared";
+import {
+  AppWindow,
+  ArrowLeft,
+  ArrowRightLeft,
+  Brain,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Circle,
+  CircleCheck,
+  CircleDot,
+  FileDiff as FileDiffIcon,
+  FileText,
+  FolderTree,
+  GitBranch,
+  GitMerge,
+  GitPullRequest,
+  Upload,
+  Layers,
+  Globe,
+  LoaderCircle,
+  Pencil,
+  Search,
+  SendHorizontal,
+  ShieldQuestion,
+  Square,
+  SquareCheck,
+  SquareTerminal,
+  Trash2,
+  Undo2,
+  Wrench,
+  X,
+  type LucideIcon,
+} from "lucide-react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { api, rawFileUrl } from "./api.ts";
+import type { AppData } from "./App.tsx";
+import {
+  AgentOptionsMenu,
+  Alert,
+  Button,
+  COMPOSER_OPTIONS,
+  Composer,
+  CopyButton,
+  errorMessage,
+  IconButton,
+  Logo,
+  Menu,
+  MenuItem,
+  MenuSeparator,
+  Markdown,
+  ProjectIcon,
+  StatusDot,
+  Tab,
+  Tabs,
+  FileGallery,
+  uploadedFiles,
+  useLightbox,
+  type FeedFile,
+  useAttachments,
+} from "./components/index.ts";
+import { PreviewPanel } from "./PreviewPanel.tsx";
+import { TaskMenu } from "./TaskMenu.tsx";
+import { FilesPanel, filesUrl } from "./FilesPanel.tsx";
+import { formatCombo, useBindings, type Action } from "./keybindings.ts";
+import { navigate, type TaskTab } from "./router.ts";
+
+const TAB_SHORTCUT: Record<TaskTab, Action> = { feed: "tabFeed", review: "tabReview", preview: "tabPreview", files: "tabFiles", terminal: "tabTerminal" };
+import { TerminalPanel } from "./TerminalPanel.tsx";
+import { socket } from "./socket.ts";
+
+export function TaskView({ task, tab, app }: { task: Task; tab: TaskTab; app: AppData }) {
+  const [events, setEvents] = useState<TaskEvent[]>([]);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    setEvents([]);
+    setLoading(true);
+    return socket.subscribe(task.id, (batch, history) => {
+      if (history) setLoading(false);
+      if (batch.length) setEvents((prev) => [...prev, ...batch]);
+    });
+  }, [task.id]);
+
+  const [menuError, setMenuError] = useState("");
+  const keys = useBindings();
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex items-end gap-1 px-2 pt-1.5 lg:group-data-[collapsed]/main:pl-20">
+        <IconButton icon={ArrowLeft} label="Back" size="sm" className="mb-0.5 lg:hidden" onClick={() => navigate("/")} />
+        <Tabs className="flex-1">
+          {(
+            [
+              ["feed", task.title, undefined],
+              ["review", "Review", FileDiffIcon],
+              ["preview", "Preview", AppWindow],
+              ["files", "Files", FolderTree],
+              ["terminal", "Terminal", SquareTerminal],
+            ] as const
+          ).map(([value, label, icon]) => (
+            <Tab
+              key={value}
+              active={tab === value}
+              onSelect={() => navigate(value === "feed" ? `/t/${task.id}` : value === "files" ? filesUrl(task.id) : `/t/${task.id}/${value}`, true)}
+              label={label}
+              icon={icon}
+              iconOnPhones
+              shortcut={keys[TAB_SHORTCUT[value]] ? formatCombo(keys[TAB_SHORTCUT[value]]) : undefined}
+              {...(value === "feed" && {
+                className: "max-w-64 flex-1 sm:flex-none",
+                lead: <StatusDot status={task.status} />,
+                trailing: <TaskMenu task={task} className="size-6" onError={setMenuError} />,
+              })}
+            />
+          ))}
+        </Tabs>
+      </header>
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden border-t border-border bg-bg lg:mr-2 lg:rounded-t-lg lg:border-x">
+      {menuError && (
+        <div className="px-3 pt-2 sm:px-5">
+          <Alert>{menuError}</Alert>
+        </div>
+      )}
+      {tab === "feed" ? (
+        <Feed task={task} events={events} loading={loading} app={app} />
+      ) : tab === "review" ? (
+        <Review task={task} events={events} reload={app.reload} />
+      ) : tab === "preview" ? (
+        <PreviewPanel task={task} onTaskCreated={app.reload} />
+      ) : tab === "files" ? (
+        <FilesPanel task={task} />
+      ) : (
+        <TerminalPanel task={task} />
+      )}
+      </div>
+    </div>
+  );
+}
+
+function PromptBubble({ text }: { text: string }) {
+  const body = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [overflows, setOverflows] = useState(false);
+  useLayoutEffect(() => {
+    const el = body.current;
+    if (el && !expanded) setOverflows(el.scrollHeight > el.clientHeight + 1);
+  }, [text, expanded]);
+  const folded = overflows && !expanded;
+  return (
+    <div className="max-w-[85%] rounded-2xl bg-hover px-4 py-2.5 text-sm leading-relaxed">
+      <div
+        ref={body}
+        className={`break-words whitespace-pre-wrap ${expanded ? "" : "max-h-60 overflow-hidden"} ${folded ? "[mask-image:linear-gradient(to_bottom,black_65%,transparent)]" : ""}`}
+      >
+        {text}
+      </div>
+      {overflows && (
+        <button onClick={() => setExpanded((x) => !x)} className="mt-1 flex items-center gap-1 text-muted transition-colors hover:text-fg">
+          {expanded ? "Show less" : "Show more"}
+          <ChevronDown className={`size-3.5 transition-transform ${expanded ? "rotate-180" : ""}`} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+type FeedItem =
+  | { kind: "prompt"; key: string; text: string; label?: string; attachments?: PromptAttachment[] }
+  | { kind: "message"; key: string; text: string; thought: boolean }
+  | { kind: "tool"; key: string; title: string; status: string; toolKind?: string; files?: FeedFile[] }
+  | { kind: "files"; key: string; caption?: string; files: FeedFile[] }
+  | { kind: "tools"; key: string; tools: Extract<FeedItem, { kind: "tool" }>[] }
+  | { kind: "plan"; key: string; entries: { content: string; status: string }[] }
+  | { kind: "permission"; key: string; requestId: string; title: string; options: { optionId: string; name: string; kind: string }[]; resolved: string | null | undefined }
+  | { kind: "notice"; key: string; text: string; tone: "danger" | "info" | "success" | "warning" };
+
+const IMAGE_EXT: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+const guessType = (name: string) => IMAGE_EXT[name.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream";
+
+function contentFile(taskId: string, block: ContentBlock): FeedFile | null {
+  const href = (uri: string) => {
+    if (/^https?:/.test(uri)) return uri;
+    if (!uri.startsWith("file://")) return null;
+    try {
+      return rawFileUrl(taskId, decodeURIComponent(uri.slice(7)));
+    } catch {
+      return null;
+    }
+  };
+  const served = typeof block._meta?.atacHref === "string" ? block._meta.atacHref : null;
+  if (block.type === "image") return { name: block.uri?.split("/").pop() || "Image", href: served ?? `data:${block.mimeType};base64,${block.data}`, type: block.mimeType };
+  if (block.type === "resource_link") {
+    const link = href(block.uri);
+    return link ? { name: block.name, href: link, type: block.mimeType ?? guessType(block.name), size: block.size ?? undefined } : null;
+  }
+  if (block.type === "resource") {
+    const r = block.resource;
+    const name = r.uri.split("/").pop() || "File";
+    const type = r.mimeType ?? guessType(name);
+    if ("blob" in r && type.startsWith("image/")) return { name, href: served ?? `data:${type};base64,${r.blob}`, type };
+    const link = href(r.uri);
+    return link ? { name, href: link, type } : null;
+  }
+  return null;
+}
+
+const toolFiles = (taskId: string, content: ToolCallContent[] | null | undefined) =>
+  (content ?? []).flatMap((c) => (c.type === "content" ? (contentFile(taskId, c.content) ?? []) : []));
+
+function toFeed(events: TaskEvent[], taskId: string): FeedItem[] {
+  const items: FeedItem[] = [];
+  const tools = new Map<string, Extract<FeedItem, { kind: "tool" }>>();
+  const perms = new Map<string, Extract<FeedItem, { kind: "permission" }>>();
+  for (const e of events) {
+    switch (e.type) {
+      case "prompt":
+        items.push({ kind: "prompt", key: `p${e.seq}`, text: e.text, label: e.label, attachments: e.attachments });
+        break;
+      case "update": {
+        const u = e.update;
+        if (u.sessionUpdate === "agent_message_chunk" || u.sessionUpdate === "agent_thought_chunk") {
+          const thought = u.sessionUpdate === "agent_thought_chunk";
+          const last = items.at(-1);
+          if (u.content.type !== "text") {
+            const file = thought ? null : contentFile(taskId, u.content);
+            if (!file) break;
+            if (last?.kind === "files" && !last.caption) last.files.push(file);
+            else items.push({ kind: "files", key: `f${e.seq}`, files: [file] });
+            break;
+          }
+          if (last?.kind === "message" && last.thought === thought) last.text += u.content.text;
+          else items.push({ kind: "message", key: `m${e.seq}`, text: u.content.text, thought });
+        } else if (u.sessionUpdate === "tool_call") {
+          const item = { kind: "tool" as const, key: `t${e.seq}`, title: u.title, status: u.status ?? "pending", toolKind: u.kind, files: toolFiles(taskId, u.content) };
+          tools.set(u.toolCallId, item);
+          items.push(item);
+        } else if (u.sessionUpdate === "tool_call_update") {
+          const item = tools.get(u.toolCallId);
+          if (item) {
+            if (u.status) item.status = u.status;
+            if (u.title) item.title = u.title;
+            if (u.content) item.files = toolFiles(taskId, u.content);
+          }
+        } else if (u.sessionUpdate === "plan") {
+          const last = items.at(-1);
+          const plan = { kind: "plan" as const, key: `pl${e.seq}`, entries: u.entries.map((x) => ({ content: x.content, status: x.status })) };
+          if (last?.kind === "plan") items[items.length - 1] = plan;
+          else items.push(plan);
+        }
+        break;
+      }
+      case "permission": {
+        const item = {
+          kind: "permission" as const,
+          key: `r${e.seq}`,
+          requestId: e.requestId,
+          title: e.toolCall.title ?? "The agent wants to run a tool",
+          options: e.options,
+          resolved: undefined,
+        };
+        perms.set(e.requestId, item);
+        items.push(item);
+        break;
+      }
+      case "permission_resolved": {
+        const item = perms.get(e.requestId);
+        if (item) item.resolved = e.optionId;
+        break;
+      }
+      case "stop":
+        if (e.stopReason !== "end_turn") items.push({ kind: "notice", key: `s${e.seq}`, text: `Stopped: ${e.stopReason.replace("_", " ")}`, tone: "info" });
+        break;
+      case "error":
+        items.push({ kind: "notice", key: `e${e.seq}`, text: e.message, tone: "danger" });
+        break;
+      case "notice":
+        items.push({ kind: "notice", key: `n${e.seq}`, text: e.message, tone: e.tone });
+        break;
+      case "media":
+        items.push({ kind: "files", key: `f${e.seq}`, caption: e.caption, files: uploadedFiles(taskId, e.attachments) });
+        break;
+    }
+  }
+  return groupTools(items);
+}
+
+function groupTools(items: FeedItem[]): FeedItem[] {
+  const out: FeedItem[] = [];
+  for (const item of items) {
+    const last = out.at(-1);
+    if (item.kind !== "tool") out.push(item);
+    else if (last?.kind === "tools") last.tools.push(item);
+    else if (last?.kind === "tool") out[out.length - 1] = { kind: "tools", key: `g${last.key}`, tools: [last, item] };
+    else out.push(item);
+  }
+  return out;
+}
+
+const toolVerbs: Record<string, [string, string, string]> = {
+  execute: ["Ran", "command", "commands"],
+  read: ["Read", "file", "files"],
+  edit: ["Edited", "file", "files"],
+  delete: ["Deleted", "file", "files"],
+  move: ["Moved", "file", "files"],
+  search: ["Ran", "search", "searches"],
+  fetch: ["Fetched", "page", "pages"],
+  think: ["Thought", "time", "times"],
+};
+
+function summarize(tools: Extract<FeedItem, { kind: "tool" }>[]): string {
+  const counts = new Map<string, number>();
+  for (const t of tools) {
+    const k = toolVerbs[t.toolKind ?? ""] ? t.toolKind! : "other";
+    counts.set(k, (counts.get(k) ?? 0) + 1);
+  }
+  const parts = [...counts].map(([k, n]) => {
+    const [verb, one, many] = toolVerbs[k] ?? ["Used", "tool", "tools"];
+    return `${verb} ${n} ${n === 1 ? one : many}`;
+  });
+  const text = parts.join(", ").toLowerCase();
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+const toolIcons: Record<string, LucideIcon> = {
+  read: FileText,
+  edit: Pencil,
+  delete: Trash2,
+  move: ArrowRightLeft,
+  search: Search,
+  execute: SquareTerminal,
+  fetch: Globe,
+  think: Brain,
+};
+
+function ToolStatus({ status }: { status: string }) {
+  if (status === "completed") return <Check className="size-3.5 text-subtle" />;
+  if (status === "failed") return <X className="size-3.5 text-danger" />;
+  return <LoaderCircle className="size-3.5 animate-spin text-muted" />;
+}
+
+const planIcons: Record<string, LucideIcon> = { completed: CircleCheck, in_progress: CircleDot };
+
+function ToolRow({ tool }: { tool: Extract<FeedItem, { kind: "tool" }> }) {
+  const Icon = toolIcons[tool.toolKind ?? ""] ?? Wrench;
+  const isCommand = tool.toolKind === "execute";
+  const row = (
+    <div className="flex items-center gap-2.5 text-sm text-muted">
+      <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-border bg-surface">
+        <Icon className="size-3.5" />
+      </span>
+      <span className={`min-w-0 flex-1 truncate ${isCommand ? "font-mono text-[13px]" : ""}`} title={tool.title}>
+        {tool.title}
+      </span>
+      <ToolStatus status={tool.status} />
+    </div>
+  );
+  if (!tool.files?.length) return row;
+  return (
+    <div className="space-y-2">
+      {row}
+      <div className="pl-9.5">
+        <FileGallery files={tool.files} align="start" />
+      </div>
+    </div>
+  );
+}
+
+function ToolGroup({ tools }: { tools: Extract<FeedItem, { kind: "tool" }>[] }) {
+  const failed = tools.some((t) => t.status === "failed");
+  const active = tools.find((t) => t.status === "pending" || t.status === "in_progress");
+  const [open, setOpen] = useState<boolean | null>(null);
+  const isOpen = open ?? failed;
+  return (
+    <div>
+      <button
+        onClick={() => setOpen(!isOpen)}
+        aria-expanded={isOpen}
+        className="group flex w-full items-center gap-2.5 rounded-lg text-left text-sm text-muted transition-colors hover:text-fg"
+      >
+        <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-border bg-surface">
+          <Layers className="size-3.5" />
+        </span>
+        <span className="min-w-0 flex-1 truncate">
+          {summarize(tools)}
+          {active && !isOpen && <span className="text-subtle"> · {active.title}</span>}
+        </span>
+        {active ? <LoaderCircle className="size-3.5 animate-spin text-muted" /> : failed ? <X className="size-3.5 text-danger" /> : <Check className="size-3.5 text-subtle" />}
+        <ChevronDown className={`size-4 shrink-0 text-subtle transition-transform ${isOpen ? "" : "-rotate-90"}`} />
+      </button>
+      {isOpen && (
+        <div className="mt-2 ml-3.5 space-y-2 border-l border-border pl-4">
+          {tools.map((t) => (
+            <ToolRow key={t.key} tool={t} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AtacPrompt({ label, text }: { label: string; text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div data-turn="" className="rounded-xl border border-border bg-surface">
+      <button onClick={() => setOpen(!open)} aria-expanded={open} className="flex w-full items-center gap-2.5 px-3 py-2.5 text-left text-sm text-muted transition-colors hover:text-fg">
+        <Logo className="size-4 shrink-0" />
+        <span className="min-w-0 flex-1">{label}</span>
+        <ChevronDown className={`size-4 shrink-0 text-subtle transition-transform ${open ? "" : "-rotate-90"}`} />
+      </button>
+      {open && (
+        <div className="border-t border-border px-4 py-3 text-muted">
+          <Markdown>{text}</Markdown>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Feed({ task, events, loading, app }: { task: Task; events: TaskEvent[]; loading: boolean; app: AppData }) {
+  const agent = app.agents.find((a) => a.id === task.agentId);
+  const items = useMemo(() => toFeed(events, task.id), [events, task.id]);
+  const working = task.status === "running" || task.status === "waiting";
+  const answers = useMemo(() => {
+    const ends = new Map<number, string>();
+    let parts: string[] = [];
+    items.forEach((item, i) => {
+      if (item.kind === "prompt") parts = [];
+      else if (item.kind === "message" && !item.thought) parts.push(item.text.trim());
+      const next = items[i + 1];
+      const ended = next ? next.kind === "prompt" : !working;
+      if (ended && parts.length) ends.set(i, parts.join("\n\n"));
+    });
+    return ends;
+  }, [items, working]);
+  const [text, setText] = useState("");
+  const attachments = useAttachments();
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const bottom = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const { onClick: openImage, lightbox } = useLightbox();
+  const closed = task.status === "merged" || task.status === "discarded";
+
+  useEffect(() => {
+    bottom.current?.scrollIntoView({ block: "end" });
+  }, [items.length, events.length, task.queued.length]);
+
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    let pinned = true;
+    const onScroll = () => (pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 120);
+    const onLoad = (e: Event) => e.target instanceof HTMLImageElement && pinned && bottom.current?.scrollIntoView({ block: "end" });
+    el.addEventListener("scroll", onScroll, { passive: true });
+    el.addEventListener("load", onLoad, true);
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      el.removeEventListener("load", onLoad, true);
+    };
+  }, []);
+
+  async function act(fn: () => Promise<unknown>) {
+    setError("");
+    try {
+      await fn();
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  }
+
+  function renderItem(item: FeedItem) {
+    switch (item.kind) {
+      case "prompt":
+        if (item.label) return <AtacPrompt key={item.key} label={item.label} text={item.text} />;
+        return (
+          <div key={item.key} data-turn="" className="flex flex-col items-end gap-1.5">
+            {item.attachments?.length ? <FileGallery files={uploadedFiles(task.id, item.attachments)} /> : null}
+            {item.text && <PromptBubble text={item.text} />}
+          </div>
+        );
+      case "message":
+        return item.thought ? (
+          <div key={item.key} className="flex gap-2 text-subtle italic">
+            <Brain className="mt-0.5 size-4 shrink-0" />
+            <Markdown task={task}>{item.text}</Markdown>
+          </div>
+        ) : (
+          <Markdown key={item.key} task={task}>
+            {item.text}
+          </Markdown>
+        );
+      case "files":
+        return (
+          <div key={item.key} className="space-y-1.5">
+            {item.caption && <p className="text-sm text-muted">{item.caption}</p>}
+            <FileGallery files={item.files} align="start" />
+          </div>
+        );
+      case "tool":
+        return <ToolRow key={item.key} tool={item} />;
+      case "tools":
+        return <ToolGroup key={item.key} tools={item.tools} />;
+      case "plan":
+        return (
+          <ul key={item.key} className="space-y-1.5 rounded-xl border border-border bg-surface px-4 py-3 text-sm">
+            {item.entries.map((x, i) => {
+              const Icon = planIcons[x.status] ?? Circle;
+              return (
+                <li key={i} className={`flex items-start gap-2 ${x.status === "completed" ? "text-subtle line-through" : ""}`}>
+                  <Icon className={`mt-0.5 size-4 shrink-0 ${x.status === "in_progress" ? "text-fg" : ""}`} />
+                  {x.content}
+                </li>
+              );
+            })}
+          </ul>
+        );
+      case "permission":
+        return (
+          <div
+            key={item.key}
+            className={`space-y-3 rounded-xl border p-4 ${item.resolved === undefined ? "border-warning/30 bg-warning/5" : "border-border bg-surface"}`}
+          >
+            <div className="flex items-start gap-2.5">
+              <ShieldQuestion className={`mt-0.5 size-4 shrink-0 ${item.resolved === undefined ? "text-warning" : "text-subtle"}`} />
+              <div className="min-w-0">
+                <p className={`text-xs font-medium ${item.resolved === undefined ? "text-warning" : "text-subtle"}`}>Permission needed</p>
+                <p className="text-sm">{item.title}</p>
+              </div>
+            </div>
+            {item.resolved === undefined ? (
+              <div className="flex flex-wrap gap-2">
+                {item.options.map((o) => (
+                  <Button
+                    key={o.optionId}
+                    size="sm"
+                    variant={o.kind === "allow_once" ? "primary" : o.kind.startsWith("allow") ? "outline" : "ghost"}
+                    onClick={() => act(() => api.answerPermission(task.id, item.requestId, o.optionId))}
+                  >
+                    {o.name}
+                  </Button>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-subtle">
+                {item.resolved ? `Answered: ${item.options.find((o) => o.optionId === item.resolved)?.name ?? item.resolved}` : "Cancelled"}
+              </p>
+            )}
+          </div>
+        );
+      case "notice":
+        return (
+          <Alert key={item.key} tone={item.tone}>
+            <Linkified text={item.text} />
+          </Alert>
+        );
+    }
+  }
+
+  return (
+    <>
+      {lightbox}
+      <div ref={scroller} onClick={openImage} className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-3xl space-y-4 px-4 py-6 sm:px-6">
+          {loading && !items.length && (
+            <div role="status" className="flex justify-center pt-8 text-subtle">
+              <LoaderCircle className="size-4 animate-spin" aria-label="Loading thread" />
+            </div>
+          )}
+          {items.map((item, i) => (
+            <Fragment key={item.key}>
+              {renderItem(item)}
+              {answers.has(i) && (
+                <div className="-mt-2 -ml-1.5 flex">
+                  <CopyButton text={answers.get(i)!} label="Copy answer" />
+                </div>
+              )}
+            </Fragment>
+          ))}
+          {task.status === "running" && !loading && (
+            <div className="flex items-center gap-2 text-sm text-subtle">
+              <LoaderCircle className="size-4 animate-spin" /> Working
+            </div>
+          )}
+          {task.queued.map((q) => (
+            <div key={q.id} className="flex flex-col items-end gap-1 opacity-60">
+              <div className="flex max-w-[85%] items-start gap-1 rounded-2xl border border-dashed border-border-strong py-1.5 pr-1.5 pl-4 text-sm leading-relaxed">
+                <span className="min-w-0 py-1 break-words whitespace-pre-wrap">{q.text || q.attachments.map((a) => a.name).join(", ")}</span>
+                <IconButton icon={SendHorizontal} label="Send now (stops the current turn)" size="sm" className="size-7" onClick={() => act(() => api.sendNow(task.id, q.id))} />
+                <IconButton icon={X} label="Remove queued message" size="sm" className="-ml-1 size-7" onClick={() => act(() => api.unqueue(task.id, q.id))} />
+              </div>
+              <span className="pr-2 text-xs text-subtle">Queued{q.text && q.attachments.length ? ` · ${q.attachments.length} file${q.attachments.length > 1 ? "s" : ""}` : ""}</span>
+            </div>
+          ))}
+          <div ref={bottom} />
+        </div>
+      </div>
+
+      {!closed && (
+        <div className="safe-bottom px-3 pt-2 sm:px-6">
+          <div className="mx-auto max-w-3xl space-y-2">
+            <Alert>{error}</Alert>
+            <Composer
+              value={text}
+              onChange={setText}
+              working={working}
+              disabled={sending}
+              attachments={attachments}
+              placeholder={working ? "Queue a follow-up…" : "Follow up…"}
+              onStop={() => act(() => api.cancel(task.id))}
+              toolbar={
+                agent && (
+                  <AgentOptionsMenu
+                    options={agent.options}
+                    only={COMPOSER_OPTIONS}
+                    value={{ ...agent.defaults, ...task.config }}
+                    onChange={(config) => act(() => api.setTaskConfig(task.id, config))}
+                  />
+                )
+              }
+              onSubmit={() =>
+                act(async () => {
+                  setSending(true);
+                  try {
+                    await api.prompt(task.id, text, attachments.items.length ? await attachments.upload(task.id) : []);
+                    setText("");
+                    attachments.clear();
+                  } finally {
+                    setSending(false);
+                  }
+                })
+              }
+            />
+            <TaskBranchLine task={task} app={app} />
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+function TaskBranchLine({ task, app }: { task: Task; app: AppData }) {
+  const project = app.projects.find((p) => p.id === task.projectId);
+  return (
+    <div className="flex min-w-0 items-center gap-4 px-3 pb-1 text-xs text-subtle">
+      <span className="flex min-w-0 items-center gap-1.5" title={`Started from ${task.baseRef}, and merges into it`}>
+        <GitBranch className="size-3.5 shrink-0" />
+        <span className="truncate">{task.branch}</span>
+        <span className="shrink-0">from {task.baseRef}</span>
+      </span>
+      {project && (
+        <span className="flex min-w-0 shrink-0 items-center gap-1.5">
+          <ProjectIcon project={project} size="sm" />
+          <span className="truncate">{project.name}</span>
+        </span>
+      )}
+    </div>
+  );
+}
+
+type FileDiff = { path: string; lines: string[]; added: number; removed: number };
+
+function parseDiff(text: string): FileDiff[] {
+  const files: FileDiff[] = [];
+  let current: FileDiff | null = null;
+  for (const line of text.replace(/\n$/, "").split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      const m = line.match(/ b\/(.*)$/);
+      current = { path: m?.[1] ?? line, lines: [], added: 0, removed: 0 };
+      files.push(current);
+    } else if (current) {
+      if (/^(index |--- |\+\+\+ |new file mode|deleted file mode|similarity index|rename (from|to) )/.test(line)) continue;
+      current.lines.push(line);
+      if (line.startsWith("+")) current.added++;
+      else if (line.startsWith("-")) current.removed++;
+    }
+  }
+  return files;
+}
+
+function DiffLine({ line }: { line: string }) {
+  const kind = line.startsWith("+") ? "add" : line.startsWith("-") ? "del" : line.startsWith("@@") ? "hunk" : "ctx";
+  const row = { add: "bg-success/10", del: "bg-danger/10", hunk: "bg-surface text-subtle", ctx: "text-muted" }[kind];
+  const marker = { add: "text-success", del: "text-danger", hunk: "", ctx: "text-subtle" }[kind];
+  if (kind === "hunk") return <div className={`px-4 py-1 ${row}`}>{line}</div>;
+  return (
+    <div className={`flex px-4 ${row}`}>
+      <span className={`w-4 shrink-0 select-none ${marker}`}>{line[0] ?? " "}</span>
+      <span>{line.slice(1) || " "}</span>
+    </div>
+  );
+}
+
+function Linkified({ text }: { text: string }) {
+  return text.split(/(https?:\/\/[^\s]+)/).map((part, i) =>
+    i % 2 ? (
+      <a key={i} href={part} target="_blank" rel="noreferrer" className="underline underline-offset-2">
+        {part.replace(/^https?:\/\/(www\.)?/, "")}
+      </a>
+    ) : (
+      part
+    ),
+  );
+}
+
+const delegatedNote = "The agent is writing the commit message, then it publishes. Follow along in the chat.";
+
+const KEEP_OPEN_KEY = "atac.keepOpenAfterMerge";
+
+function Review({ task, events, reload }: { task: Task; events: TaskEvent[]; reload(): Promise<void> }) {
+  const [files, setFiles] = useState<FileDiff[] | null>(null);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [error, setError] = useState("");
+  const [done, setDone] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [keepOpen, setKeepOpen] = useState(() => localStorage.getItem(KEEP_OPEN_KEY) === "1");
+  const closed = task.status === "merged" || task.status === "discarded";
+  const working = task.status === "running" || task.status === "waiting";
+  const toggleKeepOpen = () =>
+    setKeepOpen((v) => {
+      localStorage.setItem(KEEP_OPEN_KEY, v ? "0" : "1");
+      return !v;
+    });
+
+  const lastStop = events.findLast((e) => e.type === "stop" || e.type === "status")?.seq ?? 0;
+  useEffect(() => {
+    if (closed) {
+      setFiles([]);
+      setError("");
+      setDone("");
+      return;
+    }
+    api.diff(task.id).then(
+      (d) => setFiles(parseDiff(d)),
+      (e) => setError(errorMessage(e)),
+    );
+  }, [task.id, task.status, task.updatedAt, lastStop]);
+
+  async function act(fn: () => Promise<unknown>, success?: (result: any) => string) {
+    setBusy(true);
+    setError("");
+    setDone("");
+    try {
+      const result = await fn();
+      if (success) setDone(success(result));
+      setFiles(parseDiff(await api.diff(task.id)));
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const toggle = (path: string) =>
+    setCollapsed((s) => {
+      const next = new Set(s);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+
+  const total = files?.reduce((n, f) => ({ a: n.a + f.added, r: n.r + f.removed }), { a: 0, r: 0 });
+
+  return (
+    <>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto max-w-4xl space-y-3 px-3 py-5 sm:px-6">
+          {files === null ? null : files.length === 0 ? (
+            closed ? (
+              <div className="flex flex-col items-center gap-3 py-16 text-center">
+                <div className={`flex size-12 items-center justify-center rounded-full ${task.status === "merged" ? "bg-success/10 text-success" : "bg-surface text-subtle"}`}>
+                  {task.status === "merged" ? <GitMerge className="size-6" /> : <Trash2 className="size-6" />}
+                </div>
+                <p className="text-sm font-medium">{task.status === "merged" ? `Merged into ${task.baseRef}` : "Discarded"}</p>
+                <p className="max-w-xs text-xs text-subtle">
+                  {task.status === "merged" ? "The changes are in the base branch now and the worktree was cleaned up." : "The branch and its worktree were deleted."}
+                </p>
+              </div>
+            ) : (
+              <div className="flex flex-col items-center gap-2 py-16 text-center text-sm text-subtle">
+                <FileDiffIcon className="size-6" />
+                No changes yet.
+              </div>
+            )
+          ) : (
+            <>
+              <p className="flex items-center gap-2 px-1 text-xs text-subtle">
+                {files.length} file{files.length > 1 ? "s" : ""} changed against {task.baseRef}
+                <span className="font-medium text-success">+{total!.a}</span>
+                <span className="font-medium text-danger">−{total!.r}</span>
+              </p>
+              {files.map((f) => {
+                const isOpen = !collapsed.has(f.path);
+                return (
+                  <section key={f.path} className="overflow-hidden rounded-xl border border-border">
+                    <header className="flex items-center gap-2 bg-surface py-1.5 pr-1.5 pl-3">
+                      <button onClick={() => toggle(f.path)} className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left text-sm">
+                        {isOpen ? <ChevronDown className="size-4 shrink-0 text-subtle" /> : <ChevronRight className="size-4 shrink-0 text-subtle" />}
+                        <span className="truncate font-medium">{f.path}</span>
+                      </button>
+                      <span className="text-xs font-medium text-success">+{f.added}</span>
+                      <span className="text-xs font-medium text-danger">−{f.removed}</span>
+                      {!closed && (
+                        <Button variant="ghost" size="sm" icon={Undo2} disabled={busy || working} onClick={() => act(() => api.revert(task.id, f.path))}>
+                          Revert
+                        </Button>
+                      )}
+                    </header>
+                    {isOpen && (
+                      <pre className="overflow-x-auto border-t border-border py-1 font-mono text-xs leading-5">
+                        {f.lines.map((l, i) => (
+                          <DiffLine key={i} line={l} />
+                        ))}
+                      </pre>
+                    )}
+                  </section>
+                );
+              })}
+            </>
+          )}
+          <Alert>{error}</Alert>
+          <Alert tone="success">{done && <Linkified text={done} />}</Alert>
+        </div>
+      </div>
+      {!closed && (
+        <footer className="safe-bottom px-3 pt-3 sm:px-6">
+          <div className="mx-auto flex max-w-4xl items-center gap-2">
+            <Button
+              variant="danger"
+              icon={Trash2}
+              disabled={busy}
+              onClick={() => confirm("Discard this task and delete its branch?") && act(() => api.discard(task.id))}
+            >
+              Discard
+            </Button>
+            <Button
+              variant="outline"
+              icon={GitPullRequest}
+              className="ml-auto"
+              disabled={busy || working || !files?.length}
+              onClick={() => act(() => api.openPullRequest(task.id), (pr) => ("delegated" in pr ? delegatedNote : `Pull request #${pr.number}: ${pr.url}`))}
+            >
+              Open PR
+            </Button>
+            <Menu
+              side="top"
+              trigger={({ toggle }) => (
+                <Button variant="primary" icon={GitMerge} className="w-full sm:w-auto" disabled={busy || working || !files?.length} onClick={toggle}>
+                  Merge <ChevronDown className="size-3.5 opacity-70" />
+                </Button>
+              )}
+            >
+              {(close) => (
+                <>
+                  <MenuItem icon={<GitMerge className="size-4" />} onClick={() => (close(), act(() => api.merge(task.id, false, keepOpen), (r) => ("delegated" in r ? delegatedNote : "")))}>
+                    Merge into {task.baseRef}
+                  </MenuItem>
+                  <MenuItem icon={<Upload className="size-4" />} onClick={() => (close(), act(() => api.merge(task.id, true, keepOpen), (r) => ("delegated" in r ? delegatedNote : "")))}>
+                    Merge and push {task.baseRef}
+                  </MenuItem>
+                  <MenuItem icon={keepOpen ? <SquareCheck className="size-4" /> : <Square className="size-4" />} active={keepOpen} onClick={toggleKeepOpen}>
+                    Keep the task open after merging
+                  </MenuItem>
+                  <MenuSeparator />
+                  <MenuItem
+                    icon={<Upload className="size-4" />}
+                    onClick={() => (close(), act(() => api.pushBranch(task.id), (r) => ("delegated" in r ? delegatedNote : `Pushed ${r.branch} to origin.`)))}
+                  >
+                    Push this branch only
+                  </MenuItem>
+                </>
+              )}
+            </Menu>
+          </div>
+        </footer>
+      )}
+    </>
+  );
+}

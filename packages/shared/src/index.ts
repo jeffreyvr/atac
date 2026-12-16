@@ -1,0 +1,173 @@
+import type { PermissionOption, SessionConfigOption, SessionUpdate, StopReason, ToolCallUpdate } from "@agentclientprotocol/sdk";
+
+export type { PermissionOption, SessionConfigOption, SessionUpdate, StopReason, ToolCallUpdate };
+
+export type SkillInfo = { name: string; description: string; enabled: boolean; conflict?: string };
+
+export type SkillSource = { id: string; url: string; label: string; commit: string; updatedAt: number; skills: SkillInfo[]; claudeOnly: string[] };
+
+export type Project = {
+  id: string;
+  name: string;
+  path: string;
+  createdAt: number;
+  icon: string | null;
+};
+
+export type TaskStatus = "running" | "waiting" | "idle" | "error" | "merged" | "discarded";
+
+export type Task = {
+  id: string;
+  projectId: string;
+  title: string;
+  agentId: string;
+  branch: string;
+  baseRef: string;
+  worktree: string;
+  status: TaskStatus;
+  config: AgentConfig;
+  archived: boolean;
+  queued: QueuedPrompt[];
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type QueuedPrompt = { id: string; text: string; attachments: PromptAttachment[] };
+
+export type AgentConfig = Record<string, string | boolean>;
+
+export type AgentInfo = {
+  id: string;
+  name: string;
+  preset: string | null;
+  command: string[] | null;
+  customCommand: boolean;
+  defaults: AgentConfig;
+  options: SessionConfigOption[] | null;
+};
+
+export type AgentPreset = {
+  id: string;
+  name: string;
+  description: string;
+  command: string[] | null;
+  installed: boolean;
+  install: string;
+};
+
+export type TaskEvent = { seq: number; ts: number } & TaskEventData;
+
+export type PromptAttachment = { name: string; relPath: string; type: string; size: number };
+
+export type TaskEventData =
+  | { type: "prompt"; text: string; label?: string; attachments?: PromptAttachment[] }
+  | { type: "notice"; message: string; tone: "success" | "info" | "warning" }
+  | { type: "media"; source: "screenshot" | "file"; caption?: string; attachments: PromptAttachment[] }
+  | { type: "update"; update: SessionUpdate }
+  | { type: "permission"; requestId: string; toolCall: ToolCallUpdate; options: PermissionOption[] }
+  | { type: "permission_resolved"; requestId: string; optionId: string | null }
+  | { type: "stop"; stopReason: StopReason }
+  | { type: "error"; message: string }
+  | { type: "status"; status: TaskStatus };
+
+export type ClientMessage = { type: "subscribe"; taskId: string; after: number } | { type: "unsubscribe"; taskId: string };
+
+export type ServerMessage =
+  | { type: "event"; taskId: string; event: TaskEvent }
+  | { type: "history"; taskId: string; events: TaskEvent[] }
+  | { type: "task"; task: Task }
+  | { type: "task_removed"; taskId: string }
+  | { type: "agents"; agents: AgentInfo[] };
+
+export type PreviewStatus = "unavailable" | "unconfigured" | "stopped" | "starting" | "running" | "error";
+
+export type Preview = { status: PreviewStatus; url: string | null; error: string | null };
+
+export type AuthState = { authenticated: boolean; hasCredentials: boolean };
+
+export type Profile = { name: string; avatar: string | null };
+
+export type GitHubState = {
+  connected: boolean;
+  source: "atac" | "gh" | null;
+  login: string | null;
+  /** Whether task agents get the token as GH_TOKEN, for gh and git push. */
+  shareWithAgents: boolean;
+  clientId: "env" | "saved" | "built-in" | null;
+  device: { userCode: string; verificationUri: string; expiresAt: number; error: string | null } | null;
+  orgs: string[] | null;
+  oauthAppAccessUrl: string | null;
+};
+
+export type GitHubRepo = { fullName: string; private: boolean; description: string | null; cloneUrl: string; pushedAt: string | null };
+
+export type SetupCheck = {
+  id: "agent" | "github" | "docker" | "https";
+  ok: boolean;
+  required: boolean;
+  title: string;
+  detail: string;
+};
+
+export type FolderEntry = { name: string; path: string; repo: boolean };
+export type FolderListing = { path: string; parent: string | null; entries: FolderEntry[]; repo: boolean };
+
+export type UpdateChannel = "stable" | "main";
+
+export type UpdateState = {
+  version: string;
+  commit: string | null;
+  channel: UpdateChannel;
+  managed: boolean;
+  latest: { version: string; notes: string; url: string } | null;
+  available: boolean;
+  checkedAt: number | null;
+  checkError: string | null;
+  status: "idle" | "waiting" | "updating" | "restarting" | "failed";
+  step: string | null;
+  error: string | null;
+  last: { from: string; to: string; result: "updated" | "rolled-back"; at: number } | null;
+};
+
+export type GitIdentity = { name: string; email: string; source: "saved" | "github" | "git" | "default" };
+
+export type McpTokenAccess = "read" | "write";
+
+export type McpToken = { id: string; name: string; access: McpTokenAccess; createdAt: number; lastUsedAt: number | null };
+
+export function selectChoices(option: SessionConfigOption): { value: string; name: string; description?: string | null }[] {
+  if (option.type !== "select") return [];
+  return option.options.flatMap((o) => ("group" in o ? o.options : [o]));
+}
+
+export type TerminalInfo = { id: string; name: string; title: string | null };
+
+export type TerminalClientMessage = { type: "resize"; cols: number; rows: number } | { type: "restart" };
+
+export type TerminalServerMessage =
+  | { type: "attached"; fresh: boolean; replay: boolean }
+  | { type: "exit"; reason: "exited" | "removed" | "closed" | "shutdown"; code: number | null };
+
+export type DictationEngine = "auto" | "local" | "groq" | "openai" | "custom";
+export type DictationProvider = Exclude<DictationEngine, "auto">;
+
+export type DictationModel = {
+  id: string;
+  name: string;
+  size: number;
+  note: string;
+  installed: boolean;
+  progress: number | null;
+};
+
+export type DictationState = {
+  engine: DictationEngine;
+  active: DictationProvider | null;
+  language: string;
+  model: string;
+  models: DictationModel[];
+  runtime: "installed" | "missing" | "installing";
+  keys: Record<"groq" | "openai" | "custom", "env" | "saved" | null>;
+  custom: { url: string; model: string };
+  error: string | null;
+};
