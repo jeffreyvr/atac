@@ -41,17 +41,19 @@ export function AboutSettings() {
             </Button>
           </div>
         </Row>
-        <Row title="Channel" description="Stable gets tested releases. Main gets every change as soon as it's pushed.">
-          <SegmentedControl<UpdateChannel>
-            value={u.channel}
-            onChange={(c) => void act(c)}
-            segments={[
-              { value: "stable", label: "Stable" },
-              { value: "main", label: "Main" },
-            ]}
-            className="w-full sm:w-48"
-          />
-        </Row>
+        {u.install !== "desktop" && (
+          <Row title="Channel" description="Stable gets tested releases. Main gets every change as soon as it's pushed.">
+            <SegmentedControl<UpdateChannel>
+              value={u.channel}
+              onChange={(c) => void act(c)}
+              segments={[
+                { value: "stable", label: "Stable" },
+                { value: "main", label: "Main" },
+              ]}
+              className="w-full sm:w-48"
+            />
+          </Row>
+        )}
       </div>
 
       {u.last?.result === "rolled-back" && (
@@ -69,7 +71,12 @@ export function AboutSettings() {
                 See it on GitHub
               </a>
             </div>
-            {u.managed &&
+            {u.install === "desktop" && (
+              <Button size="sm" variant="primary" icon={Download} onClick={() => window.open(u.latest!.download ?? u.latest!.url, "_blank", "noopener")}>
+                Download
+              </Button>
+            )}
+            {u.install === "service" &&
               (u.status === "waiting" ? (
                 <Button size="sm" variant="ghost" disabled={busy} onClick={() => act("cancel")}>
                   Cancel
@@ -82,7 +89,10 @@ export function AboutSettings() {
           </div>
           {u.status === "waiting" && <p className="text-sm text-muted">Agents are working. ATAC updates as soon as they finish, so no turn gets cut off.</p>}
           {u.status === "restarting" && <p className="text-sm text-muted">ATAC is restarting. This page reloads when it's back.</p>}
-          {!u.managed && (
+          {u.install === "desktop" && (
+            <p className="text-sm text-muted">Open the download, drag ATAC to Applications to replace this version, and open it again. Your projects and tasks stay.</p>
+          )}
+          {u.install === "checkout" && (
             <p className="text-sm text-muted">
               This ATAC runs from a checkout you manage, so update it yourself with <code className="font-mono text-xs">git pull && bun run build</code> and a restart.
             </p>
@@ -96,7 +106,7 @@ export function AboutSettings() {
       ) : (
         u.checkedAt &&
         !u.checkError && (
-          <p className="text-sm text-muted">{u.latest || u.channel === "main" ? "ATAC is up to date." : "There are no releases yet. Switch to Main to follow every change."}</p>
+          <p className="text-sm text-muted">{u.latest || u.channel === "main" ? "ATAC is up to date." : u.install === "desktop" ? "There are no releases yet." : "There are no releases yet. Switch to Main to follow every change."}</p>
         )
       )}
 

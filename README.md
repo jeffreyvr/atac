@@ -99,14 +99,33 @@ The desktop app either runs its own ATAC on your computer, for projects on that 
 
 To connect to a server, enter its address. Your browser opens the server, where you sign in with your passkey (or pair first) and choose **Sign in the app**. The browser then hands the app a one-time code over `127.0.0.1`, so the app gets its own session without a passkey of its own. The server needs an ATAC new enough to have desktop sign-in.
 
-There is no download yet, so build it yourself. You need Rust from [rustup.rs](https://rustup.rs) and, on a Mac, Xcode's command line tools (`xcode-select --install`). Then, from the repository:
+Download [ATAC.dmg](https://github.com/jeffreyvr/atac/releases/latest/download/ATAC.dmg) for Macs with Apple Silicon, open it, and drag ATAC to Applications. When a new release is out, Settings, About & updates has a Download button. Drag the new app over the old one; your projects and tasks stay in the app's data folder.
+
+To build it yourself, you need Rust from [rustup.rs](https://rustup.rs) and Xcode's command line tools (`xcode-select --install`). Then, from the repository:
 
 ```sh
 bun install
 bun run --cwd packages/desktop build
 ```
 
-The app lands in `packages/desktop/src-tauri/target/release/bundle`: `macos/ATAC.app` and a `.dmg` on a Mac. Drag it to Applications. `bun run --cwd packages/desktop dev` runs it without packaging.
+The app lands in `packages/desktop/src-tauri/target/release/bundle`: `macos/ATAC.app` and a `.dmg`. `bun run --cwd packages/desktop dev` runs it without packaging.
+
+The icons come from `brand/app-icon.svg`. After changing it, run `bunx tauri icon ../../brand/app-icon.svg -o src-tauri/icons` in `packages/desktop` and keep only the macOS sizes. `brand/` also has the logo and the ATAC wordmark.
+
+### Releasing the Mac app
+
+Publishing a release runs `.github/workflows/desktop-release.yml`, which builds the app on an Apple Silicon runner, signs and notarizes it, and attaches `ATAC.dmg` to the release. A release is an `X.Y.Z` tag (a leading `v` works too), and `version` in `package.json` must match it, since the app takes its version from there. To rebuild the app for a release that already exists, run the workflow by hand with its tag.
+
+It needs these repository secrets:
+
+| Secret | What goes in it |
+| --- | --- |
+| `APPLE_CERTIFICATE` | Your Developer ID Application certificate exported from Keychain Access as a `.p12`, base64-encoded: `base64 -i cert.p12 \| pbcopy` |
+| `APPLE_CERTIFICATE_PASSWORD` | The password you gave the `.p12` |
+| `APPLE_SIGNING_IDENTITY` | The certificate's name, like `Developer ID Application: Your Name (TEAMID)` |
+| `APPLE_ID` | The Apple ID email of your developer account |
+| `APPLE_PASSWORD` | An app-specific password from [account.apple.com](https://account.apple.com) |
+| `APPLE_TEAM_ID` | Your 10-character team ID from the developer account's Membership page |
 
 ## Develop
 

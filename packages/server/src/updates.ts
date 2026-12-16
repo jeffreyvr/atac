@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import type { UpdateChannel, UpdateState } from "@atac/shared";
+import type { InstallKind, UpdateChannel, UpdateState } from "@atac/shared";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import pkg from "../../../package.json" with { type: "json" };
@@ -47,7 +47,7 @@ export class Updater {
     private tasks: TaskManager,
     private opts: {
       appDir: string;
-      managed: boolean;
+      install: InstallKind;
       fetch?: typeof globalThis.fetch;
       run?: Run;
       exit?: (code: number) => void;
@@ -85,6 +85,7 @@ export class Updater {
   }
 
   get channel(): UpdateChannel {
+    if (this.opts.install === "desktop") return "stable";
     return this.setting<UpdateChannel>("update_channel") ?? (process.env.ATAC_CHANNEL === "main" ? "main" : "stable");
   }
 
@@ -93,7 +94,7 @@ export class Updater {
       version: this.version,
       commit: this.commit,
       channel: this.channel,
-      managed: this.opts.managed,
+      install: this.opts.install,
       latest: this.latest,
       available: this.available,
       checkedAt: this.checkedAt,
@@ -107,6 +108,7 @@ export class Updater {
 
   async setChannel(channel: unknown): Promise<UpdateState> {
     if (channel !== "stable" && channel !== "main") throw new UserError("Pick stable or main");
+    if (this.opts.install === "desktop" && channel === "main") throw new UserError("The Mac app gets releases only. Run ATAC from a checkout to follow main.");
     this.saveSetting("update_channel", channel);
     await this.check().catch(() => {});
     return this.state();
@@ -123,11 +125,14 @@ export class Updater {
   async check(): Promise<UpdateState> {
     try {
       if (this.channel === "stable") {
-        const { status, body } = await this.github<{ tag_name: string; body: string | null; html_url: string }>("/releases/latest");
+        const { status, body } = await this.github<{ tag_name: string; body: string | null; html_url: string; assets?: { name: string; browser_download_url: string }[] }>(
+          "/releases/latest",
+        );
         if (status === 404) [this.latest, this.available] = [null, false];
         else if (status !== 200) throw new Error(`GitHub answered ${status}`);
         else {
-          this.latest = { version: body.tag_name.replace(/^v/, ""), notes: body.body ?? "", url: body.html_url };
+          const download = body.assets?.find((a) => a.name.endsWith(".dmg"))?.browser_download_url ?? null;
+          this.latest = { version: body.tag_name.replace(/^v/, ""), notes: body.body ?? "", url: body.html_url, download };
           this.available = newer(this.latest.version, this.version);
         }
       } else {
@@ -142,6 +147,7 @@ export class Updater {
           ? {
               version: last.sha.slice(0, 7),
               url: body.html_url,
+              download: null,
               notes: body.commits
                 .slice(-20)
                 .reverse()
@@ -159,7 +165,8 @@ export class Updater {
   }
 
   start(): UpdateState {
-    if (!this.opts.managed) throw new UserError("This ATAC runs from a checkout you manage. Update it with git pull and bun run build.");
+    if (this.opts.install === "checkout") throw new UserError("This ATAC runs from a checkout you manage. Update it with git pull and bun run build.");
+    if (this.opts.install === "desktop") throw new UserError("Download the new Mac app to update ATAC.");
     if (!this.available || !this.latest) throw new UserError("ATAC is up to date");
     if (this.status === "updating" || this.status === "restarting" || this.status === "waiting") return this.state();
     this.error = null;
@@ -274,4 +281,5 @@ export const VERSION: string = pkg.version;
 const EXIT_TO_RESTART = 75;
 const SHOW_RESTARTING_MS = 500;
 export const appDir = join(import.meta.dir, "../../..");
-export const isManaged = () => process.env.ATAC_SUPERVISED === "1" && existsSync(join(appDir, ".git"));
+export const installKind = (): InstallKind =>
+  process.env.ATAC_DESKTOP === "1" ? "desktop" : process.env.ATAC_SUPERVISED === "1" && existsSync(join(appDir, ".git")) ? "service" : "checkout";

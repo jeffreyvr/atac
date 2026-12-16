@@ -1,0 +1,72 @@
+name: Mac app
+
+# Every published release gets a signed, notarized ATAC.dmg for Apple Silicon.
+# Run it by hand with a tag to rebuild the app for a release that already exists.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, like 0.2.0
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mac-app-${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  dmg:
+    runs-on: macos-15
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Check the version matches the tag
+        run: |
+          version=$(jq -r .version package.json)
+          if [ "$version" != "${TAG#v}" ]; then
+            echo "::error::package.json says $version but the release is $TAG. Bump version in package.json to match."
+            exit 1
+          fi
+
+      - uses: oven-sh/setup-bun@v2
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: packages/desktop/src-tauri
+
+      - run: bun install --frozen-lockfile
+
+      - name: Build, sign, and notarize the app
+        run: bun run --cwd packages/desktop build
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+      # Tauri notarizes the app inside; notarizing the disk image too lets it open offline without a warning.
+      - name: Notarize the disk image
+        run: |
+          dmg=$(ls packages/desktop/src-tauri/target/release/bundle/dmg/*.dmg)
+          xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
+          mv "$dmg" ATAC.dmg
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+      - name: Attach it to the release
+        run: gh release upload "$TAG" ATAC.dmg --clobber
+        env:
+          GH_TOKEN: ${{ github.token }}

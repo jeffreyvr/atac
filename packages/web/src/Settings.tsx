@@ -69,7 +69,7 @@ const useOpenSection = () =>
 
 export function ProfileButton({ app, withName }: { app: AppData; withName?: boolean }) {
   const update = useUpdate();
-  const available = !!update?.available && update.managed;
+  const available = !!update?.available && update.install !== "checkout";
   return (
     <button
       onClick={() => openSettings(available ? "about" : "models")}

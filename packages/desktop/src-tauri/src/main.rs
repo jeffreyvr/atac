@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_shell::{process::CommandChild, ShellExt};
@@ -198,6 +199,7 @@ fn ensure_local(app: &AppHandle) -> Result<(u16, String), String> {
         .env("ATAC_DATA_DIR", data_dir)
         .env("ATAC_WEB_DIR", web_dir)
         .env("ATAC_LOCAL_TOKEN", &token)
+        .env("ATAC_DESKTOP", "1")
         .spawn()
         .map_err(|e| format!("ATAC couldn't start its server: {e}"))?;
     if !wait_for(port) {
@@ -354,10 +356,18 @@ fn main() {
             app.set_menu(build_menu(&handle, &config)?)?;
 
             let nav = handle.clone();
+            let links = handle.clone();
             WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("ATAC")
                 .inner_size(1280.0, 820.0)
                 .initialization_script("window.__ATAC_DESKTOP__ = true;")
+                // Links that ask for a new window, like a release's download, belong in the browser.
+                .on_new_window(move |url, _| {
+                    if matches!(url.scheme(), "http" | "https") {
+                        let _ = links.opener().open_url(url.as_str(), None::<&str>);
+                    }
+                    NewWindowResponse::Deny
+                })
                 .on_navigation(move |url| {
                     if url.path() != SIGN_IN_WITH_BROWSER {
                         return true;

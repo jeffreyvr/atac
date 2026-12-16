@@ -79,10 +79,10 @@ test("an update waits for agents, moves to the new release, backs up the data, a
   const t = tasks();
   const { ran, run } = runner();
   let exited = null as number | null;
-  const u = new Updater(db, dataDir, t, { appDir: app, managed: true, fetch: github, run, exit: (c) => (exited = c), autoCheck: false });
+  const u = new Updater(db, dataDir, t, { appDir: app, install: "service", fetch: github, run, exit: (c) => (exited = c), autoCheck: false });
 
   expect(u.state()).toMatchObject({ version: "0.1.0", channel: "stable", available: false });
-  expect((await u.check()).latest).toEqual({ version: "0.2.0", notes: "## What's new\n- Things", url: "https://github.com/x/releases/v0.2.0" });
+  expect((await u.check()).latest).toEqual({ version: "0.2.0", notes: "## What's new\n- Things", url: "https://github.com/x/releases/v0.2.0", download: null });
   expect(u.state().available).toBe(true);
 
   t.set("running");
@@ -101,7 +101,7 @@ test("an update waits for agents, moves to the new release, backs up the data, a
   const marker = JSON.parse(readFileSync(join(dataDir, "update.json"), "utf8"));
   expect(marker).toMatchObject({ from, to: await head(app), fromVersion: "0.1.0", toVersion: "0.2.0" });
 
-  const next = new Updater(db, dataDir, t, { appDir: app, managed: true, fetch: github, run, autoCheck: false });
+  const next = new Updater(db, dataDir, t, { appDir: app, install: "service", fetch: github, run, autoCheck: false });
   expect(next.state()).toMatchObject({ version: "0.2.0", last: { from: "0.1.0", to: "0.2.0", result: "updated" } });
   expect(existsSync(join(dataDir, "update.json"))).toBe(false);
 });
@@ -111,7 +111,7 @@ test("a failed build goes back to the version that was running", async () => {
   const from = await head(app);
   const { run } = runner(true);
   let exited = false;
-  const u = new Updater(db, dataDir, tasks(), { appDir: app, managed: true, fetch: github, run, exit: () => (exited = true), autoCheck: false });
+  const u = new Updater(db, dataDir, tasks(), { appDir: app, install: "service", fetch: github, run, exit: () => (exited = true), autoCheck: false });
   await u.check();
   u.start();
   for (let i = 0; i < 100 && u.state().status === "updating"; i++) await Bun.sleep(20);
@@ -125,13 +125,31 @@ test("a failed build goes back to the version that was running", async () => {
 test("the main channel follows new commits, and a checkout the user manages only reports them", async () => {
   const { app, dataDir, db } = await install("source");
   const { run } = runner();
-  const u = new Updater(db, dataDir, tasks(), { appDir: app, managed: false, fetch: github, run, autoCheck: false });
+  const u = new Updater(db, dataDir, tasks(), { appDir: app, install: "checkout", fetch: github, run, autoCheck: false });
   const state = await u.setChannel("main");
   expect(state).toMatchObject({ channel: "main", available: true, latest: { version: "bbbbbbb", notes: "- Unreleased work\n- Release 0.2.0" } });
   expect(() => u.start()).toThrow("checkout you manage");
   await expect(u.setChannel("nightly")).rejects.toThrow();
 
   writeFileSync(join(dataDir, "update-rolled-back.json"), JSON.stringify({ fromVersion: "0.1.0", toVersion: "0.2.0", at: 1 }));
-  const back = new Updater(db, dataDir, tasks(), { appDir: app, managed: false, fetch: github, run, autoCheck: false });
+  const back = new Updater(db, dataDir, tasks(), { appDir: app, install: "checkout", fetch: github, run, autoCheck: false });
   expect(back.state().last).toEqual({ from: "0.1.0", to: "0.2.0", result: "rolled-back", at: 1 });
+});
+
+test("the Mac app follows releases and points at the new app to download", async () => {
+  const { app, dataDir, db } = await install("desktop");
+  const withDmg = (async () =>
+    Response.json({
+      tag_name: "v0.2.0",
+      body: "",
+      html_url: "https://github.com/x/releases/v0.2.0",
+      assets: [
+        { name: "notes.txt", browser_download_url: "https://github.com/x/notes.txt" },
+        { name: "ATAC.dmg", browser_download_url: "https://github.com/x/ATAC.dmg" },
+      ],
+    })) as unknown as typeof fetch;
+  const u = new Updater(db, dataDir, tasks(), { appDir: app, install: "desktop", fetch: withDmg, run: runner().run, autoCheck: false });
+  expect(await u.check()).toMatchObject({ channel: "stable", available: true, latest: { download: "https://github.com/x/ATAC.dmg" } });
+  await expect(u.setChannel("main")).rejects.toThrow("releases only");
+  expect(() => u.start()).toThrow("Download the new Mac app");
 });

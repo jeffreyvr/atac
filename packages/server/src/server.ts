@@ -21,7 +21,7 @@ import { GitHub } from "./github.ts";
 import { Setup } from "./setup.ts";
 import { Skills } from "./skills.ts";
 import { ProjectSources } from "./project-sources.ts";
-import { appDir, isManaged, Updater } from "./updates.ts";
+import { appDir, installKind, Updater } from "./updates.ts";
 import { UserError } from "./errors.ts";
 import { TaskManager } from "./tasks.ts";
 import { TerminalManager } from "./terminal.ts";
@@ -86,7 +86,7 @@ export function startServer(opts: ServerOptions) {
     console.error("Couldn't link skills:", e);
   }
   // Bun sets NODE_ENV=test under bun test, where nothing should call GitHub on a timer.
-  const updates = new Updater(db, opts.dataDir, tasks, { appDir, managed: isManaged(), autoCheck: process.env.NODE_ENV !== "test" });
+  const updates = new Updater(db, opts.dataDir, tasks, { appDir, install: installKind(), autoCheck: process.env.NODE_ENV !== "test" });
   const authLimiter = new RateLimiter(20, 60_000);
 
   /**

@@ -113,13 +113,16 @@ export type FolderEntry = { name: string; path: string; repo: boolean };
 export type FolderListing = { path: string; parent: string | null; entries: FolderEntry[]; repo: boolean };
 
 export type UpdateChannel = "stable" | "main";
+/** How this ATAC got here, which decides how it updates: itself, by the user with git, or by downloading the Mac app again. */
+export type InstallKind = "service" | "checkout" | "desktop";
 
 export type UpdateState = {
   version: string;
   commit: string | null;
   channel: UpdateChannel;
-  managed: boolean;
-  latest: { version: string; notes: string; url: string } | null;
+  install: InstallKind;
+  /** `download` is the release's Mac app, when it has one. */
+  latest: { version: string; notes: string; url: string; download: string | null } | null;
   available: boolean;
   checkedAt: number | null;
   checkError: string | null;
