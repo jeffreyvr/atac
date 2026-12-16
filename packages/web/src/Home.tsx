@@ -10,6 +10,7 @@ import {
   COMPOSER_OPTIONS,
   Composer,
   errorMessage,
+  FileDrop,
   IconButton,
   ProjectIcon,
   Select,
@@ -111,79 +112,81 @@ export function Home({ app }: { app: AppData }) {
   );
 
   return (
-    <div className="flex flex-1 flex-col overflow-y-auto border-border bg-bg lg:mt-2 lg:mr-2 lg:rounded-t-lg lg:border-x lg:border-t">
-      <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col px-4 pt-3 pb-12 lg:pt-2">
-        <section className="space-y-2 lg:my-auto lg:pb-[8vh]">
-          <SetupChecklist app={app} />
-          {app.projects.length === 0 ? (
-            <>
-              <div className="flex justify-end lg:hidden">{phoneActions}</div>
-              <h1 className="pb-2 text-center text-xl font-semibold tracking-tight">Add a project to start</h1>
-              <div className="rounded-xl border border-border bg-elevated p-4">
-                <AddProject app={app} onDone={setProjectId} />
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="flex min-w-0 flex-wrap items-center gap-0.5">
-                <Select
-                  leading={selectedProject && <ProjectIcon project={selectedProject} size="sm" />}
-                  aria-label="Project"
-                  value={selectedProject?.id ?? ""}
-                  onChange={(e) => (e.target.value === ADD_PROJECT ? setAdding(true) : setProjectId(e.target.value))}
-                  options={[...app.projects.map((p) => ({ value: p.id, label: p.name })), { value: ADD_PROJECT, label: "Add project…" }]}
-                />
-                {branches.options.length > 0 && (
-                  <Select icon={GitBranch} aria-label="Branch" value={branches.value} onChange={(e) => branches.choose(e.target.value)} options={branches.options} />
+    <FileDrop label="Drop to attach" disabled={busy || app.projects.length === 0} onFiles={attachments.add} className="flex min-h-0 flex-1 flex-col">
+      <div className="flex flex-1 flex-col overflow-y-auto border-border bg-bg lg:mt-2 lg:mr-2 lg:rounded-t-lg lg:border-x lg:border-t">
+        <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col px-4 pt-3 pb-12 lg:pt-2">
+          <section className="space-y-2 lg:my-auto lg:pb-[8vh]">
+            <SetupChecklist app={app} />
+            {app.projects.length === 0 ? (
+              <>
+                <div className="flex justify-end lg:hidden">{phoneActions}</div>
+                <h1 className="pb-2 text-center text-xl font-semibold tracking-tight">Add a project to start</h1>
+                <div className="rounded-xl border border-border bg-elevated p-4">
+                  <AddProject app={app} onDone={setProjectId} />
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex min-w-0 flex-wrap items-center gap-0.5">
+                  <Select
+                    leading={selectedProject && <ProjectIcon project={selectedProject} size="sm" />}
+                    aria-label="Project"
+                    value={selectedProject?.id ?? ""}
+                    onChange={(e) => (e.target.value === ADD_PROJECT ? setAdding(true) : setProjectId(e.target.value))}
+                    options={[...app.projects.map((p) => ({ value: p.id, label: p.name })), { value: ADD_PROJECT, label: "Add project…" }]}
+                  />
+                  {branches.options.length > 0 && (
+                    <Select icon={GitBranch} aria-label="Branch" value={branches.value} onChange={(e) => branches.choose(e.target.value)} options={branches.options} />
+                  )}
+                  <Select
+                    icon={Bot}
+                    aria-label="Agent"
+                    value={selectedAgent?.id ?? ""}
+                    onChange={(e) => {
+                      setAgentId(e.target.value);
+                      setConfig({});
+                    }}
+                    options={app.agents.map((a) => ({ value: a.id, label: a.name }))}
+                  />
+                  {phoneActions}
+                </div>
+                {adding && (
+                  <AddProjectDialog
+                    app={app}
+                    onClose={(id) => {
+                      setAdding(false);
+                      if (id) setProjectId(id);
+                    }}
+                  />
                 )}
-                <Select
-                  icon={Bot}
-                  aria-label="Agent"
-                  value={selectedAgent?.id ?? ""}
-                  onChange={(e) => {
-                    setAgentId(e.target.value);
-                    setConfig({});
-                  }}
-                  options={app.agents.map((a) => ({ value: a.id, label: a.name }))}
+                <Composer
+                  value={prompt}
+                  onChange={setPrompt}
+                  onSubmit={start}
+                  disabled={busy}
+                  minRows={2}
+                  autoFocus
+                  attachments={attachments}
+                  placeholder="What should the agent do?"
+                  toolbar={
+                    selectedAgent && (
+                      <AgentOptionsMenu side="bottom" options={selectedAgent.options} only={COMPOSER_OPTIONS} value={{ ...selectedAgent.defaults, ...config }} onChange={setConfig} />
+                    )
+                  }
                 />
-                {phoneActions}
-              </div>
-              {adding && (
-                <AddProjectDialog
-                  app={app}
-                  onClose={(id) => {
-                    setAdding(false);
-                    if (id) setProjectId(id);
-                  }}
-                />
-              )}
-              <Composer
-                value={prompt}
-                onChange={setPrompt}
-                onSubmit={start}
-                disabled={busy}
-                minRows={2}
-                autoFocus
-                attachments={attachments}
-                placeholder="What should the agent do?"
-                toolbar={
-                  selectedAgent && (
-                    <AgentOptionsMenu side="bottom" options={selectedAgent.options} only={COMPOSER_OPTIONS} value={{ ...selectedAgent.defaults, ...config }} onChange={setConfig} />
-                  )
-                }
-              />
-            </>
-          )}
-          <Alert>{error}</Alert>
-        </section>
+              </>
+            )}
+            <Alert>{error}</Alert>
+          </section>
 
-        <div className="space-y-10 pt-10 lg:hidden">
-          {needsYou.length > 0 && <TaskList title="Needs you" tasks={needsYou} app={app} />}
-          {open.length > 0 && <TaskList title="Open" tasks={open} app={app} />}
-          {closed.length > 0 && <TaskList title="Recently closed" tasks={closed} app={app} />}
+          <div className="space-y-10 pt-10 lg:hidden">
+            {needsYou.length > 0 && <TaskList title="Needs you" tasks={needsYou} app={app} />}
+            {open.length > 0 && <TaskList title="Open" tasks={open} app={app} />}
+            {closed.length > 0 && <TaskList title="Recently closed" tasks={closed} app={app} />}
+          </div>
         </div>
       </div>
-    </div>
+    </FileDrop>
   );
 }
 

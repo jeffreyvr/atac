@@ -509,6 +509,9 @@ export function startServer(opts: ServerOptions) {
             if (!origin) return error("Origin not allowed", 403);
             previews.lastUserOrigin = new URL(origin);
           }
+          // Loading a Whisper model and transcribing on a server CPU often takes longer than Bun's 10-second idle
+          // limit, which drops the request mid-transcription.
+          if (path === "/api/dictation/transcribe") server.timeout(req, 0);
           return await handleApi(req, url);
         }
         return serveStatic(path);

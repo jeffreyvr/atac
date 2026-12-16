@@ -1,4 +1,5 @@
 import { Upload, type LucideIcon } from "lucide-react";
+import { useRef, useState, type DragEvent, type ReactNode } from "react";
 
 export function DropOverlay({ show, icon: Icon = Upload, children }: { show: boolean; icon?: LucideIcon; children: string }) {
   if (!show) return null;
@@ -8,6 +9,46 @@ export function DropOverlay({ show, icon: Icon = Upload, children }: { show: boo
         <Icon className="size-4" strokeWidth={2} />
         {children}
       </div>
+    </div>
+  );
+}
+
+const hasFiles = (e: DragEvent) => e.dataTransfer.types.includes("Files");
+
+export function FileDrop({ onFiles, disabled, label, className, children }: { onFiles(files: File[]): void; disabled?: boolean; label: string; className?: string; children: ReactNode }) {
+  const [dragging, setDragging] = useState(false);
+  // dragenter and dragleave fire for every child crossed; counting them is reliable where relatedTarget is null (Safari).
+  const depth = useRef(0);
+  const end = () => {
+    depth.current = 0;
+    setDragging(false);
+  };
+  return (
+    <div
+      className={`relative ${className ?? ""}`}
+      onDragEnter={(e) => {
+        if (disabled || !hasFiles(e)) return;
+        depth.current++;
+        setDragging(true);
+      }}
+      onDragOver={(e) => {
+        if (disabled || !hasFiles(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+      }}
+      onDragLeave={(e) => {
+        if (disabled || !hasFiles(e)) return;
+        if (--depth.current <= 0) end();
+      }}
+      onDrop={(e) => {
+        end();
+        if (disabled || !hasFiles(e)) return;
+        e.preventDefault();
+        onFiles([...e.dataTransfer.files]);
+      }}
+    >
+      {children}
+      <DropOverlay show={dragging}>{label}</DropOverlay>
     </div>
   );
 }

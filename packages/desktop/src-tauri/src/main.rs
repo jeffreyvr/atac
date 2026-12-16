@@ -361,6 +361,8 @@ fn main() {
                 .title("ATAC")
                 .inner_size(1280.0, 820.0)
                 .initialization_script("window.__ATAC_DESKTOP__ = true;")
+                // Tauri's native drag-drop handler swallows file drops, so the page's own drop zones never see them.
+                .disable_drag_drop_handler()
                 // Links that ask for a new window, like a release's download, belong in the browser.
                 .on_new_window(move |url, _| {
                     if matches!(url.scheme(), "http" | "https") {

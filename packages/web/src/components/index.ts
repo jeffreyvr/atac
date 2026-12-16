@@ -19,7 +19,7 @@ export { AgentOptionsMenu } from "./AgentOptionsMenu.tsx";
 export { TerminalKeys, type TerminalKey } from "./TerminalKeys.tsx";
 export { CodeEditor } from "./CodeEditor.tsx";
 export { TerminalTabs, type TerminalTab } from "./TerminalTabs.tsx";
-export { DropOverlay } from "./DropOverlay.tsx";
+export { DropOverlay, FileDrop } from "./DropOverlay.tsx";
 export { Pill } from "./Pill.tsx";
 export { Lightbox, useLightbox, LIGHTBOX_ATTR, TURN_ATTR, type LightboxImage } from "./Lightbox.tsx";
 export { PendingAttachments, FileGallery, uploadedFiles, useAttachments, formatSize, type Attachments, type FeedFile, type PendingAttachment } from "./Attachments.tsx";

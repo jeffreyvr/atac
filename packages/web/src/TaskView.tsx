@@ -43,6 +43,7 @@ import {
   Button,
   COMPOSER_OPTIONS,
   Composer,
+  FileDrop,
   CopyButton,
   errorMessage,
   IconButton,
@@ -559,84 +560,84 @@ function Feed({ task, events, loading, app }: { task: Task; events: TaskEvent[];
   }
 
   return (
-    <>
-      {lightbox}
-      <div ref={scroller} onClick={openImage} className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-3xl space-y-4 px-4 py-6 sm:px-6">
-          {loading && !items.length && (
-            <div role="status" className="flex justify-center pt-8 text-subtle">
-              <LoaderCircle className="size-4 animate-spin" aria-label="Loading thread" />
-            </div>
-          )}
-          {items.map((item, i) => (
-            <Fragment key={item.key}>
-              {renderItem(item)}
-              {answers.has(i) && (
-                <div className="-mt-2 -ml-1.5 flex">
-                  <CopyButton text={answers.get(i)!} label="Copy answer" />
-                </div>
-              )}
-            </Fragment>
-          ))}
-          {task.status === "running" && !loading && (
-            <div className="flex items-center gap-2 text-sm text-subtle">
-              <LoaderCircle className="size-4 animate-spin" /> Working
-            </div>
-          )}
-          {task.queued.map((q) => (
-            <div key={q.id} className="flex flex-col items-end gap-1 opacity-60">
-              <div className="flex max-w-[85%] items-start gap-1 rounded-2xl border border-dashed border-border-strong py-1.5 pr-1.5 pl-4 text-sm leading-relaxed">
-                <span className="min-w-0 py-1 break-words whitespace-pre-wrap">{q.text || q.attachments.map((a) => a.name).join(", ")}</span>
-                <IconButton icon={SendHorizontal} label="Send now (stops the current turn)" size="sm" className="size-7" onClick={() => act(() => api.sendNow(task.id, q.id))} />
-                <IconButton icon={X} label="Remove queued message" size="sm" className="-ml-1 size-7" onClick={() => act(() => api.unqueue(task.id, q.id))} />
+    <FileDrop label="Drop to attach" disabled={closed || sending} onFiles={attachments.add} className="flex min-h-0 flex-1 flex-col">
+        {lightbox}
+        <div ref={scroller} onClick={openImage} className="min-h-0 flex-1 overflow-y-auto">
+          <div className="mx-auto max-w-3xl space-y-4 px-4 py-6 sm:px-6">
+            {loading && !items.length && (
+              <div role="status" className="flex justify-center pt-8 text-subtle">
+                <LoaderCircle className="size-4 animate-spin" aria-label="Loading thread" />
               </div>
-              <span className="pr-2 text-xs text-subtle">Queued{q.text && q.attachments.length ? ` · ${q.attachments.length} file${q.attachments.length > 1 ? "s" : ""}` : ""}</span>
-            </div>
-          ))}
-          <div ref={bottom} />
-        </div>
-      </div>
-
-      {!closed && (
-        <div className="safe-bottom px-3 pt-2 sm:px-6">
-          <div className="mx-auto max-w-3xl space-y-2">
-            <Alert>{error}</Alert>
-            <Composer
-              value={text}
-              onChange={setText}
-              working={working}
-              disabled={sending}
-              attachments={attachments}
-              placeholder={working ? "Queue a follow-up…" : "Follow up…"}
-              onStop={() => act(() => api.cancel(task.id))}
-              toolbar={
-                agent && (
-                  <AgentOptionsMenu
-                    options={agent.options}
-                    only={COMPOSER_OPTIONS}
-                    value={{ ...agent.defaults, ...task.config }}
-                    onChange={(config) => act(() => api.setTaskConfig(task.id, config))}
-                  />
-                )
-              }
-              onSubmit={() =>
-                act(async () => {
-                  setSending(true);
-                  try {
-                    await api.prompt(task.id, text, attachments.items.length ? await attachments.upload(task.id) : []);
-                    setText("");
-                    attachments.clear();
-                  } finally {
-                    setSending(false);
-                  }
-                })
-              }
-            />
-            <TaskBranchLine task={task} app={app} />
+            )}
+            {items.map((item, i) => (
+              <Fragment key={item.key}>
+                {renderItem(item)}
+                {answers.has(i) && (
+                  <div className="-mt-2 -ml-1.5 flex">
+                    <CopyButton text={answers.get(i)!} label="Copy answer" />
+                  </div>
+                )}
+              </Fragment>
+            ))}
+            {task.status === "running" && !loading && (
+              <div className="flex items-center gap-2 text-sm text-subtle">
+                <LoaderCircle className="size-4 animate-spin" /> Working
+              </div>
+            )}
+            {task.queued.map((q) => (
+              <div key={q.id} className="flex flex-col items-end gap-1 opacity-60">
+                <div className="flex max-w-[85%] items-start gap-1 rounded-2xl border border-dashed border-border-strong py-1.5 pr-1.5 pl-4 text-sm leading-relaxed">
+                  <span className="min-w-0 py-1 break-words whitespace-pre-wrap">{q.text || q.attachments.map((a) => a.name).join(", ")}</span>
+                  <IconButton icon={SendHorizontal} label="Send now (stops the current turn)" size="sm" className="size-7" onClick={() => act(() => api.sendNow(task.id, q.id))} />
+                  <IconButton icon={X} label="Remove queued message" size="sm" className="-ml-1 size-7" onClick={() => act(() => api.unqueue(task.id, q.id))} />
+                </div>
+                <span className="pr-2 text-xs text-subtle">Queued{q.text && q.attachments.length ? ` · ${q.attachments.length} file${q.attachments.length > 1 ? "s" : ""}` : ""}</span>
+              </div>
+            ))}
+            <div ref={bottom} />
           </div>
         </div>
-      )}
-    </>
+
+        {!closed && (
+          <div className="safe-bottom px-3 pt-2 sm:px-6">
+            <div className="mx-auto max-w-3xl space-y-2">
+              <Alert>{error}</Alert>
+              <Composer
+                value={text}
+                onChange={setText}
+                working={working}
+                disabled={sending}
+                attachments={attachments}
+                placeholder={working ? "Queue a follow-up…" : "Follow up…"}
+                onStop={() => act(() => api.cancel(task.id))}
+                toolbar={
+                  agent && (
+                    <AgentOptionsMenu
+                      options={agent.options}
+                      only={COMPOSER_OPTIONS}
+                      value={{ ...agent.defaults, ...task.config }}
+                      onChange={(config) => act(() => api.setTaskConfig(task.id, config))}
+                    />
+                  )
+                }
+                onSubmit={() =>
+                  act(async () => {
+                    setSending(true);
+                    try {
+                      await api.prompt(task.id, text, attachments.items.length ? await attachments.upload(task.id) : []);
+                      setText("");
+                      attachments.clear();
+                    } finally {
+                      setSending(false);
+                    }
+                  })
+                }
+              />
+              <TaskBranchLine task={task} app={app} />
+            </div>
+          </div>
+        )}
+    </FileDrop>
   );
 }
 

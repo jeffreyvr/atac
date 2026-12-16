@@ -1,5 +1,5 @@
 import { ArrowUp, LoaderCircle, Mic, Plus, Square, X } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type DragEvent, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { PendingAttachments, type Attachments } from "./Attachments.tsx";
 import { IconButton } from "./Button.tsx";
 import { Textarea } from "./Field.tsx";
@@ -34,12 +34,10 @@ export function Composer({
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const [dragging, setDragging] = useState(false);
   const files = attachments?.items ?? [];
   const canAttach = !!attachments && !disabled;
   const hasContent = value.trim().length > 0 || files.length > 0;
   const canSend = !disabled && hasContent;
-  const hasFiles = (e: DragEvent) => e.dataTransfer.types.includes("Files");
   const valueRef = useRef(value);
   valueRef.current = value;
   const dictation = useDictation((text) => {
@@ -86,21 +84,7 @@ export function Composer({
         e.preventDefault();
         if (canSend) onSubmit();
       }}
-      onDragOver={(e) => {
-        if (!canAttach || !hasFiles(e)) return;
-        e.preventDefault();
-        setDragging(true);
-      }}
-      onDragLeave={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragging(false);
-      }}
-      onDrop={(e) => {
-        setDragging(false);
-        if (!canAttach || !hasFiles(e)) return;
-        e.preventDefault();
-        attachments.add([...e.dataTransfer.files]);
-      }}
-      className={`rounded-3xl border bg-elevated shadow-sm transition-colors focus-within:border-border-strong ${expanded ? "p-2" : "p-1.5"} ${dragging ? "border-accent ring-4 ring-accent/10" : "border-border"}`}
+      className={`rounded-3xl border border-border bg-elevated shadow-sm transition-colors focus-within:border-border-strong ${expanded ? "p-2" : "p-1.5"}`}
     >
       {attachments && <PendingAttachments items={files} onRemove={attachments.remove} disabled={disabled} />}
       <div className="flex flex-wrap items-center gap-1">
