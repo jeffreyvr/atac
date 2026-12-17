@@ -173,7 +173,15 @@ body {
   overflow-y: auto;
 }
 
+/*
+ * iOS 26 gives a home screen app a viewport a status bar short while the page is shorter than the
+ * screen, and draws nothing fixed past it. min() keeps it from scrolling where the viewport is already full.
+ * https://bugs.webkit.org/show_bug.cgi?id=301108
+ */
 @media (display-mode: standalone) {
+  html {
+    min-height: min(100lvh, calc(100% + env(safe-area-inset-top)));
+  }
   #root {
     bottom: auto;
     height: var(--app-height, 100%);
