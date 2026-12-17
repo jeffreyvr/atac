@@ -21,7 +21,7 @@ The app checks for updates when it opens and every few hours after. It downloads
 
 Your projects and tasks stay when the app updates.
 
-Version 0.2.1 and older can't update themselves. Download the app again once to get a version that can.
+Version 0.2.0 and older can't update themselves. Download the app again once to get a version that can.
 
 ## Something went wrong?
 
