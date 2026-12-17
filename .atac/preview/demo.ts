@@ -14,7 +14,10 @@ const app = startServer({
   port: 7421,
   localToken,
   webDir: process.env.ATAC_WEB_DIR ?? join(repoRoot, "packages/web/dist"),
-  agents: [{ id: "demo", name: "Demo agent", command: [process.execPath, join(repoRoot, "packages/server/test/fake-agent.ts")] }],
+  agents: [
+    { id: "demo", name: "Demo agent", command: [process.execPath, join(repoRoot, "packages/server/test/fake-agent.ts")] },
+    { id: "session", name: "Demo session", command: [process.execPath, join(repoRoot, "packages/server/test/demo-agent.ts")] },
+  ],
 });
 app.github.ghToken = async () => null;
 
@@ -61,6 +64,14 @@ for (const [name, titles] of Object.entries(PROJECTS_OLDEST_FIRST)) {
   git(dir, ["commit", "-q", "-m", "Initial commit"]);
   git(dir, ["branch", "develop"]);
   const project = await api("/api/projects", { path: dir });
+  if (name === "mobile-app")
+    await api("/api/tasks", {
+      projectId: project.id,
+      agentId: "session",
+      title: "Make the job scheduler coexist with other plugins",
+      prompt: "Two plugins bundle wp-job-scheduler and they keep wiping each other's jobs. Can you make them coexist?",
+      start: true,
+    });
   for (const title of titles) {
     await api("/api/tasks", { projectId: project.id, agentId: "demo", prompt: "", title, start: false });
     await Bun.sleep(DISTINCT_UPDATED_AT_MS);

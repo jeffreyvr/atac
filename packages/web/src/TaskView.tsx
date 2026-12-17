@@ -3,26 +3,19 @@ import type { PromptAttachment, Task, TaskEvent } from "@atac/shared";
 import {
   AppWindow,
   ArrowLeft,
-  ArrowRightLeft,
-  Brain,
-  Check,
   ChevronDown,
   ChevronRight,
   Circle,
   CircleCheck,
   CircleDot,
   FileDiff as FileDiffIcon,
-  FileText,
   FolderTree,
   GitBranch,
   GitMerge,
   GitPullRequest,
   Upload,
-  Layers,
-  Globe,
+  Archive,
   LoaderCircle,
-  Pencil,
-  Search,
   SendHorizontal,
   ShieldQuestion,
   Square,
@@ -30,7 +23,6 @@ import {
   SquareTerminal,
   Trash2,
   Undo2,
-  Wrench,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -43,6 +35,7 @@ import {
   Alert,
   Button,
   COMPOSER_OPTIONS,
+  confetti,
   Composer,
   FileDrop,
   CopyButton,
@@ -87,6 +80,14 @@ export function TaskView({ task, tab, app }: { task: Task; tab: TaskTab; app: Ap
 
   const [menuError, setMenuError] = useState("");
   const keys = useBindings();
+
+  // Celebrate only a merge seen live, not opening a task that was merged earlier.
+  const seen = useRef({ id: task.id, status: task.status });
+  useEffect(() => {
+    const prev = seen.current;
+    seen.current = { id: task.id, status: task.status };
+    if (prev.id === task.id && prev.status !== "merged" && task.status === "merged") confetti();
+  }, [task.id, task.status]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -151,7 +152,7 @@ function PromptBubble({ text }: { text: string }) {
   }, [text, expanded]);
   const folded = overflows && !expanded;
   return (
-    <div className="max-w-[85%] rounded-2xl bg-hover px-4 py-2.5 text-sm leading-relaxed">
+    <div className="max-w-[85%] rounded-2xl bg-hover px-4 py-2.5 text-chat leading-relaxed">
       <div
         ref={body}
         className={`break-words whitespace-pre-wrap ${expanded ? "" : "max-h-60 overflow-hidden"} ${folded ? "[mask-image:linear-gradient(to_bottom,black_65%,transparent)]" : ""}`}
@@ -338,46 +339,57 @@ function summarize(tools: Extract<FeedItem, { kind: "tool" }>[]): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-const toolIcons: Record<string, LucideIcon> = {
-  read: FileText,
-  edit: Pencil,
-  delete: Trash2,
-  move: ArrowRightLeft,
-  search: Search,
-  execute: SquareTerminal,
-  fetch: Globe,
-  think: Brain,
-};
-
-function ToolStatus({ status }: { status: string }) {
-  if (status === "completed") return <Check className="size-3.5 text-subtle" />;
-  if (status === "failed") return <X className="size-3.5 text-danger" />;
-  return <LoaderCircle className="size-3.5 animate-spin text-muted" />;
-}
-
 const planIcons: Record<string, LucideIcon> = { completed: CircleCheck, in_progress: CircleDot };
 
-function ToolRow({ tool }: { tool: Extract<FeedItem, { kind: "tool" }> }) {
-  const Icon = toolIcons[tool.toolKind ?? ""] ?? Wrench;
-  const isCommand = tool.toolKind === "execute";
-  const row = (
-    <div className="flex items-center gap-2.5 text-sm text-muted">
-      <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-border bg-surface">
-        <Icon className="size-3.5" />
+// One quiet line of agent activity: the verb a shade brighter than what it acted on, the way a
+// log reads. Expands in place when there is more to show.
+function ActivityLine({
+  verb,
+  detail,
+  mono,
+  status,
+  open,
+  onToggle,
+}: {
+  verb: string;
+  detail: string;
+  mono?: boolean;
+  status: "active" | "failed" | "done";
+  open?: boolean;
+  onToggle?: () => void;
+}) {
+  const body = (
+    <>
+      <span className={`min-w-0 truncate ${status === "active" ? "animate-pulse" : ""}`} title={`${verb} ${detail}`}>
+        <span className="text-muted transition-colors group-hover:text-fg">{verb}</span>{" "}
+        <span className={mono ? "font-mono text-[0.9em]" : ""}>{detail}</span>
       </span>
-      <span className={`min-w-0 flex-1 truncate ${isCommand ? "font-mono text-[13px]" : ""}`} title={tool.title}>
-        {tool.title}
-      </span>
-      <ToolStatus status={tool.status} />
-    </div>
+      {status === "failed" && <X className="size-3.5 shrink-0 text-danger" aria-label="Failed" />}
+      {onToggle && <ChevronRight className={`size-3.5 shrink-0 opacity-0 transition group-hover:opacity-100 ${open ? "rotate-90 opacity-100" : ""}`} />}
+    </>
   );
+  const className = "group flex max-w-full items-center gap-1.5 text-left text-chat text-subtle";
+  return onToggle ? (
+    <button onClick={onToggle} aria-expanded={open} className={className}>
+      {body}
+    </button>
+  ) : (
+    <div className={className}>{body}</div>
+  );
+}
+
+const toolState = (status: string) => (status === "failed" ? "failed" : status === "completed" ? "done" : "active");
+
+function ToolRow({ tool }: { tool: Extract<FeedItem, { kind: "tool" }> }) {
+  const isCommand = tool.toolKind === "execute";
+  const space = tool.title.indexOf(" ");
+  const [verb, detail] = isCommand || space < 0 ? [toolVerbs[tool.toolKind ?? ""]?.[0] ?? "Used", tool.title] : [tool.title.slice(0, space), tool.title.slice(space + 1)];
+  const row = <ActivityLine verb={verb} detail={detail} mono={isCommand} status={toolState(tool.status)} />;
   if (!tool.files?.length) return row;
   return (
     <div className="space-y-2">
       {row}
-      <div className="pl-9.5">
-        <FileGallery files={tool.files} align="start" />
-      </div>
+      <FileGallery files={tool.files} align="start" />
     </div>
   );
 }
@@ -387,28 +399,38 @@ function ToolGroup({ tools }: { tools: Extract<FeedItem, { kind: "tool" }>[] }) 
   const active = tools.find((t) => t.status === "pending" || t.status === "in_progress");
   const [open, setOpen] = useState<boolean | null>(null);
   const isOpen = open ?? failed;
+  const summary = summarize(tools);
+  const space = summary.indexOf(" ");
   return (
     <div>
-      <button
-        onClick={() => setOpen(!isOpen)}
-        aria-expanded={isOpen}
-        className="group flex w-full items-center gap-2.5 rounded-lg text-left text-sm text-muted transition-colors hover:text-fg"
-      >
-        <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-border bg-surface">
-          <Layers className="size-3.5" />
-        </span>
-        <span className="min-w-0 flex-1 truncate">
-          {summarize(tools)}
-          {active && !isOpen && <span className="text-subtle"> · {active.title}</span>}
-        </span>
-        {active ? <LoaderCircle className="size-3.5 animate-spin text-muted" /> : failed ? <X className="size-3.5 text-danger" /> : <Check className="size-3.5 text-subtle" />}
-        <ChevronDown className={`size-4 shrink-0 text-subtle transition-transform ${isOpen ? "" : "-rotate-90"}`} />
-      </button>
+      <ActivityLine
+        verb={summary.slice(0, space)}
+        detail={summary.slice(space + 1) + (active && !isOpen ? ` · ${active.title}` : "")}
+        status={active ? "active" : failed ? "failed" : "done"}
+        open={isOpen}
+        onToggle={() => setOpen(!isOpen)}
+      />
       {isOpen && (
-        <div className="mt-2 ml-3.5 space-y-2 border-l border-border pl-4">
+        <div className="mt-2 ml-1 space-y-1.5 border-l border-border pl-3.5">
           {tools.map((t) => (
             <ToolRow key={t.key} tool={t} />
           ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Thought({ text, thinking, task }: { text: string; thinking: boolean; task: Task }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div>
+      <ActivityLine verb={thinking ? "Thinking" : "Thought"} detail="" status={thinking ? "active" : "done"} open={open} onToggle={() => setOpen(!open)} />
+      {open && (
+        <div className="mt-2 ml-1 border-l border-border pl-3.5 text-subtle">
+          <Markdown task={task} className="text-chat">
+            {text}
+          </Markdown>
         </div>
       )}
     </div>
@@ -497,12 +519,9 @@ function Feed({ task, events, loading, app }: { task: Task; events: TaskEvent[];
         );
       case "message":
         return item.thought ? (
-          <div key={item.key} className="flex gap-2 text-subtle italic">
-            <Brain className="mt-0.5 size-4 shrink-0" />
-            <Markdown task={task}>{item.text}</Markdown>
-          </div>
+          <Thought key={item.key} text={item.text} thinking={working && item === items.at(-1)} task={task} />
         ) : (
-          <Markdown key={item.key} task={task}>
+          <Markdown key={item.key} task={task} className="text-chat">
             {item.text}
           </Markdown>
         );
@@ -769,6 +788,19 @@ function Review({ task, events, reload }: { task: Task; events: TaskEvent[]; rel
     }
   }
 
+  // Archive and Delete on a closed task are the last step, so they go back to the task list.
+  async function leave(fn: () => Promise<unknown>) {
+    setBusy(true);
+    setError("");
+    try {
+      await fn();
+      navigate("/", true);
+    } catch (e) {
+      setError(errorMessage(e));
+      setBusy(false);
+    }
+  }
+
   const toggle = (path: string) =>
     setCollapsed((s) => {
       const next = new Set(s);
@@ -793,6 +825,23 @@ function Review({ task, events, reload }: { task: Task; events: TaskEvent[]; rel
                 <p className="max-w-xs text-xs text-subtle">
                   {task.status === "merged" ? "The changes are in the base branch now and the worktree was cleaned up." : "The branch and its worktree were deleted."}
                 </p>
+                <div className="mt-3 flex items-center gap-2">
+                  {!task.archived && (
+                    <Button variant="outline" icon={Archive} disabled={busy} onClick={() => leave(() => api.archive(task.id, true))}>
+                      Archive
+                    </Button>
+                  )}
+                  <Button
+                    variant="danger"
+                    icon={Trash2}
+                    disabled={busy}
+                    onClick={() =>
+                      confirm("Delete this task for good? Its history goes too.") && leave(() => api.deleteTask(task.id))
+                    }
+                  >
+                    Delete
+                  </Button>
+                </div>
               </div>
             ) : (
               <div className="flex flex-col items-center gap-2 py-16 text-center text-sm text-subtle">

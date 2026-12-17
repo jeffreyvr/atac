@@ -10,8 +10,8 @@ const codeClass = "rounded-md bg-hover px-1.5 py-0.5 font-mono text-[0.85em]";
 
 const components: Components = {
   p: (props) => <p className="my-3 first:mt-0 last:mb-0" {...props} />,
-  h1: (props) => <h1 className="mt-6 mb-3 text-base font-semibold first:mt-0" {...props} />,
-  h2: (props) => <h2 className="mt-5 mb-2.5 text-sm font-semibold first:mt-0" {...props} />,
+  h1: (props) => <h1 className="mt-6 mb-3 text-[1.15em] font-semibold first:mt-0" {...props} />,
+  h2: (props) => <h2 className="mt-5 mb-2.5 text-[1em] font-semibold first:mt-0" {...props} />,
   h3: (props) => <h3 className="mt-4 mb-2 font-semibold first:mt-0" {...props} />,
   ul: (props) => <ul className="my-3 list-disc space-y-1 pl-5 marker:text-subtle" {...props} />,
   ol: (props) => <ol className="my-3 list-decimal space-y-1 pl-5 marker:text-subtle" {...props} />,
@@ -23,7 +23,7 @@ const components: Components = {
   pre: (props) => <pre className="my-3 overflow-x-auto rounded-xl border border-border bg-surface px-3.5 py-3 font-mono text-[13px] leading-5 [&>code]:bg-transparent [&>code]:p-0" {...props} />,
   table: (props) => (
     <div className="my-3 overflow-x-auto rounded-xl border border-border">
-      <table className="w-full text-left text-sm" {...props} />
+      <table className="w-full text-left text-[0.95em]" {...props} />
     </div>
   ),
   th: (props) => <th className="border-b border-border bg-surface px-3 py-2 font-medium" {...props} />,
@@ -65,7 +65,7 @@ function openInApp(e: MouseEvent<HTMLElement>, href: string) {
 
 const IMAGE = /\.(png|jpe?g|gif|webp|svg|avif)$/i;
 
-export const Markdown = memo(function Markdown({ children, task }: { children: string; task?: TaskRef }) {
+export const Markdown = memo(function Markdown({ children, task, className = "text-sm" }: { children: string; task?: TaskRef; className?: string }) {
   const urlTransform = useCallback(
     (url: string, key: string) => {
       if (!task || !isFilePath(url)) return defaultUrlTransform(url);
@@ -101,7 +101,7 @@ export const Markdown = memo(function Markdown({ children, task }: { children: s
     [task],
   );
   return (
-    <div className="text-sm leading-relaxed break-words">
+    <div className={`leading-relaxed break-words ${className}`}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={parts} urlTransform={urlTransform}>
         {children}
       </ReactMarkdown>

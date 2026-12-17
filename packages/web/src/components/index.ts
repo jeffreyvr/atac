@@ -23,3 +23,4 @@ export { DropOverlay, FileDrop } from "./DropOverlay.tsx";
 export { Pill } from "./Pill.tsx";
 export { Lightbox, useLightbox, LIGHTBOX_ATTR, TURN_ATTR, type LightboxImage } from "./Lightbox.tsx";
 export { PendingAttachments, FileGallery, uploadedFiles, useAttachments, formatSize, type Attachments, type FeedFile, type PendingAttachment } from "./Attachments.tsx";
+export { confetti } from "./confetti.ts";

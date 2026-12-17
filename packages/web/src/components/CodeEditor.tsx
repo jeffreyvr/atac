@@ -30,7 +30,7 @@ const highlightStyle = HighlightStyle.define(
   }),
 );
 
-const sans = '"Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
+const sans = '"Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
 
 // The font size comes from the host element, so phones get 16px and iOS does not zoom into the editor.
 const theme = EditorView.theme({
