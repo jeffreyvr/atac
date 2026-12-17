@@ -35,7 +35,7 @@ export function PreviewSecrets({ projectId, running }: { projectId: string; runn
   }
 
   return (
-    <div className="space-y-3 rounded-xl border border-border bg-bg px-3 py-3">
+    <div className="space-y-3">
       <p className="text-xs text-muted">
         Secrets are kept for this project, outside its worktrees, and every preview gets them as environment variables, also for{" "}
         <code className="font-mono">{"${NAME}"}</code> in the Compose file. Agents see only the names.

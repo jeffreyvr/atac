@@ -6,23 +6,54 @@ type TaskListener = (task: Task) => void;
 export type FeedUpdate = { kind: "page"; events: TaskEvent[]; before: number | null } | { kind: "append"; events: TaskEvent[] };
 type EventListener = (update: FeedUpdate) => void;
 
+const IDLE_AFTER_MS = 3 * 60_000;
+
 class Socket {
   private ws: WebSocket | null = null;
   private retry = 0;
+  private watching = false;
   private taskListeners = new Set<TaskListener>();
   private removeListeners = new Set<(taskId: string) => void>();
   private agentListeners = new Set<(agents: AgentInfo[]) => void>();
   private subs = new Map<string, { last: number; listeners: Set<EventListener> }>();
   private connectedListeners = new Set<(c: boolean) => void>();
   connected = false;
+  private active = false;
+  private idleTimer: ReturnType<typeof setTimeout> | undefined;
+
+  private watchPresence() {
+    const update = (touched: boolean) => {
+      clearTimeout(this.idleTimer);
+      const shown = document.visibilityState === "visible" && document.hasFocus();
+      const active = shown && (touched || this.active);
+      if (active) this.idleTimer = setTimeout(() => this.setActive(false), IDLE_AFTER_MS);
+      this.setActive(active);
+    };
+    for (const e of ["pointerdown", "keydown", "wheel", "touchstart"]) addEventListener(e, () => update(true), { passive: true, capture: true });
+    addEventListener("focus", () => update(true));
+    addEventListener("blur", () => update(false));
+    document.addEventListener("visibilitychange", () => update(document.visibilityState === "visible"));
+    update(document.hasFocus());
+  }
+
+  private setActive(active: boolean) {
+    if (active === this.active) return;
+    this.active = active;
+    this.send({ type: "presence", active });
+  }
 
   start() {
+    if (!this.watching) {
+      this.watching = true;
+      this.watchPresence();
+    }
     if (this.ws) return;
     const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
     this.ws = ws;
     ws.onopen = () => {
       this.retry = 0;
       this.setConnected(true);
+      if (this.active) this.send({ type: "presence", active: true });
       for (const [taskId, sub] of this.subs) this.send({ type: "subscribe", taskId, after: sub.last });
     };
     ws.onmessage = (e) => {

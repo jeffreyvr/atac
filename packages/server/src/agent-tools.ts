@@ -1,4 +1,4 @@
-import type { McpServer } from "@agentclientprotocol/sdk";
+import type { McpServer } from "@agentclientprotocol/sdk/unstable";
 import type { PromptAttachment, SecretRequestItem } from "@atac/shared";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";

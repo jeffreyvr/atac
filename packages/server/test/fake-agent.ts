@@ -1,4 +1,4 @@
-import { agent, ndJsonStream, PROTOCOL_VERSION, type McpServer, type PermissionOption, type RequestPermissionResponse, type SessionConfigOption } from "@agentclientprotocol/sdk";
+import { agent, ndJsonStream, PROTOCOL_VERSION, type McpServer, type PermissionOption, type RequestPermissionResponse, type SessionConfigOption } from "@agentclientprotocol/sdk/unstable";
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -52,8 +52,13 @@ const configOptions = (config: Record<string, string>): SessionConfigOption[] =>
   },
 ];
 
+const quotaPools = (usedPercent: number) => [
+  { poolId: "plan", label: "Plan usage", meters: [{ meterId: "five_hour", label: "5-hour limit", usedPercent, window: "PT5H", resetsAt: "2030-01-01T00:00:00Z" }] },
+];
+
 const app = agent({ name: "fake" })
-  .onRequest("initialize", () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: { loadSession: false, promptCapabilities: { image: true } } }))
+  .onRequest("initialize", () => ({ protocolVersion: PROTOCOL_VERSION, agentCapabilities: { loadSession: false, promptCapabilities: { image: true }, quota: {} } }))
+  .onRequest("quota/status", () => ({ pools: quotaPools(5) }))
   .onRequest("session/new", ({ params }) => {
     const sessionId = crypto.randomUUID();
     const config = { model: "fast", effort: "low" };
@@ -68,6 +73,11 @@ const app = agent({ name: "fake" })
   .onRequest("session/prompt", async ({ params, client }) => {
     const { cwd, config, mcpServers } = sessions.get(params.sessionId)!;
     const text = params.prompt.findLast((b) => b.type === "text")?.text ?? "";
+    const used = text.match(/^use (\d+)% of the plan$/);
+    if (used) {
+      await client.notify("quota/status_update", { pools: quotaPools(Number(used[1])) });
+      return { stopReason: "end_turn" };
+    }
     const tool = text.match(/^(share|screenshot|tool) (\S+) ?(.*)$/);
     const publish = text.match(/^The user pressed .+ in Review\. Call the atac tool (\w+)/);
     if (tool || publish) {

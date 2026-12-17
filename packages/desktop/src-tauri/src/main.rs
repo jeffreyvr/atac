@@ -154,7 +154,20 @@ fn build_menu(app: &AppHandle, config: &Config) -> tauri::Result<Menu<tauri::Wry
     // The first menu is the app's own (ATAC on the Mac); Check for Updates… goes right under About.
     if let Some(first) = menu.items()?.first().and_then(|item| item.as_submenu().cloned()) {
         first.insert(&MenuItem::with_id(app, updates::CHECK_FOR_UPDATES, "Check for Updates…", true, None::<&str>)?, 1)?;
+        first.insert(&PredefinedMenuItem::separator(app)?, 2)?;
+        first.insert(&MenuItem::with_id(app, SETTINGS, "Settings…", true, Some("CmdOrCtrl+,"))?, 3)?;
     }
+    let submenu = |name: &str| menu.items().ok()?.into_iter().filter_map(|item| item.as_submenu().cloned()).find(|s| s.text().is_ok_and(|t| t == name));
+    let view = match submenu("View") {
+        Some(view) => view,
+        None => {
+            let view = Submenu::new(app, "View", true)?;
+            menu.append(&view)?;
+            view
+        }
+    };
+    view.insert(&MenuItem::with_id(app, RELOAD, "Reload", true, Some("CmdOrCtrl+R"))?, 0)?;
+    view.insert(&PredefinedMenuItem::separator(app)?, 1)?;
     let server = Submenu::new(app, "Server", true)?;
     let current = config.current.as_deref();
     server.append(&CheckMenuItem::with_id(app, LOCAL, "This computer", true, current == Some(LOCAL), None::<&str>)?)?;
@@ -165,8 +178,7 @@ fn build_menu(app: &AppHandle, config: &Config) -> tauri::Result<Menu<tauri::Wry
     server.append(&PredefinedMenuItem::separator(app)?)?;
     server.append(&MenuItem::with_id(app, "choose", "Connect to Another Server…", true, Some("CmdOrCtrl+Shift+O"))?)?;
     menu.append(&server)?;
-    let existing_help = menu.items()?.into_iter().filter_map(|item| item.as_submenu().cloned()).find(|s| s.text().is_ok_and(|t| t == "Help"));
-    let help = match existing_help {
+    let help = match submenu("Help") {
         Some(help) => help,
         None => {
             let help = Submenu::new(app, "Help", true)?;
@@ -179,6 +191,8 @@ fn build_menu(app: &AppHandle, config: &Config) -> tauri::Result<Menu<tauri::Wry
 }
 
 const REPORT_ISSUE: &str = "report-issue";
+const SETTINGS: &str = "settings";
+const RELOAD: &str = "reload";
 
 fn report_issue(app: &AppHandle) {
     let info = app.package_info();
@@ -200,6 +214,13 @@ fn on_menu(app: &AppHandle, event: MenuEvent) {
     }
     if id == REPORT_ISSUE {
         return report_issue(app);
+    }
+    if id == RELOAD || id == SETTINGS {
+        let script = if id == RELOAD { "location.reload()" } else { "window.__ATAC_MENU__?.settings()" };
+        if let Ok(win) = window(app) {
+            let _ = win.eval(script);
+        }
+        return;
     }
     let screen = if id == LOCAL {
         Screen::Local

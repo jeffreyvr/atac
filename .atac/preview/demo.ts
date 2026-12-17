@@ -95,8 +95,29 @@ for (let turn = 1; turn <= LONG_TURNS; turn++) {
     append({ type: "update", update: { sessionUpdate: "tool_call_update", toolCallId, status: "completed", rawOutput: text, content: [{ type: "content", content: { type: "text", text } }], _meta: { claudeCode: { toolResponse: { stdout: text } } } } });
   }
   for (const word of `Done with turn ${turn}: all tests pass.`.split(/(?<= )/)) append({ type: "update", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: word } } });
+  append({ type: "update", update: { sessionUpdate: "usage_update", used: 4000 * turn, size: 200_000 } });
   append({ type: "stop", stopReason: "end_turn" });
 }
+const select = (id: string, name: string, category: string, currentValue: string, choices: [string, string][]) => ({
+  id, name, category, type: "select" as const, currentValue, options: choices.map(([value, name]) => ({ value, name })),
+});
+app.tasks.agentStore.setOptions("demo", [
+  select("model", "Model", "model", "default", [["default", "Default (recommended)"], ["opus", "Opus 5.5"], ["sonnet", "Sonnet 5.5"], ["haiku", "Haiku 5.5"]]),
+  select("effort", "Effort", "thought_level", "default", [["default", "Default"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]]),
+]);
+const hours = (h: number) => new Date(Date.now() + h * 3600_000).toISOString();
+app.tasks.agentStore.reportQuota("demo", [
+  {
+    poolId: "plan",
+    label: "Plan usage",
+    meters: [
+      { meterId: "five_hour", label: "5-hour limit", usedPercent: 84, window: "PT5H", resetsAt: hours(2.5), status: "warning" },
+      { meterId: "seven_day", label: "Weekly limit", usedPercent: 31, window: "P7D", resetsAt: hours(80) },
+    ],
+  },
+  { poolId: "seven_day_opus", label: "Opus weekly", meters: [{ meterId: "seven_day", label: "Weekly limit", usedPercent: 12, resetsAt: hours(80) }] },
+  { poolId: "extra_usage", label: "Extra usage", meters: [{ meterId: "monthly_cap", label: "Monthly spend limit", used: 4.2, limit: 50, unit: "USD" }] },
+]);
 
 type Socket = { path: string; upstream?: WebSocket; queue: (string | ArrayBuffer | Uint8Array)[] };
 

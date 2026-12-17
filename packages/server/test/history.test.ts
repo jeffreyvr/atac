@@ -47,10 +47,17 @@ test("a tool's output stays on the server, and its images become links", () => {
   });
 });
 
-test("updates the feed doesn't draw aren't sent", () => {
-  const usage = { seq: 1, ts: 0, type: "update", update: { sessionUpdate: "usage_update", used: 1, size: 2 } } as unknown as TaskEvent;
-  expect(forClient("t1", usage)).toBeNull();
-  const message = { seq: 2, ts: 0, ...chunk("hi") } as TaskEvent;
+test("updates the web app doesn't use aren't sent, and usage keeps only the context window", () => {
+  const commands = { seq: 1, ts: 0, type: "update", update: { sessionUpdate: "available_commands_update", availableCommands: [] } } as unknown as TaskEvent;
+  expect(forClient("t1", commands)).toBeNull();
+  const usage = {
+    seq: 2,
+    ts: 0,
+    type: "update",
+    update: { sessionUpdate: "usage_update", used: 1, size: 2, _meta: { "_claude/rateLimit": { unifiedWindows: { five_hour: { utilization: 0.2 } } } } },
+  } as unknown as TaskEvent;
+  expect(forClient("t1", usage)).toEqual({ seq: 2, ts: 0, type: "update", update: { sessionUpdate: "usage_update", used: 1, size: 2 } } as unknown as TaskEvent);
+  const message = { seq: 3, ts: 0, ...chunk("hi") } as TaskEvent;
   expect(forClient("t1", message)).toEqual(message);
 });
 

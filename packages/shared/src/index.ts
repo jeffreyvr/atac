@@ -1,6 +1,6 @@
-import type { PermissionOption, SessionConfigOption, SessionUpdate, StopReason, ToolCallUpdate } from "@agentclientprotocol/sdk";
+import type { PermissionOption, QuotaMeter, QuotaPool, SessionConfigOption, SessionUpdate, StopReason, ToolCallUpdate } from "@agentclientprotocol/sdk/unstable";
 
-export type { PermissionOption, SessionConfigOption, SessionUpdate, StopReason, ToolCallUpdate };
+export type { PermissionOption, QuotaMeter, QuotaPool, SessionConfigOption, SessionUpdate, StopReason, ToolCallUpdate };
 
 export type SkillInfo = { name: string; description: string; enabled: boolean; conflict?: string };
 
@@ -45,7 +45,11 @@ export type AgentInfo = {
   customCommand: boolean;
   defaults: AgentConfig;
   options: SessionConfigOption[] | null;
+  /** The account's quota as the agent last reported it over ACP's `quota/status`, or null if it never has. */
+  quota: AgentQuota | null;
 };
+
+export type AgentQuota = { pools: QuotaPool[]; reportedAt: number };
 
 export type AgentPreset = {
   id: string;
@@ -79,7 +83,11 @@ export type TaskEventData =
 /** Events oldest first. `before` is the cursor for the next older page, or null when there is nothing older. */
 export type HistoryPage = { events: TaskEvent[]; before: number | null };
 
-export type ClientMessage = { type: "subscribe"; taskId: string; after: number } | { type: "unsubscribe"; taskId: string };
+export type ClientMessage =
+  | { type: "subscribe"; taskId: string; after: number }
+  | { type: "unsubscribe"; taskId: string }
+  /** Whether someone is using this window right now: shown, focused, and touched in the last few minutes. */
+  | { type: "presence"; active: boolean };
 
 export type ServerMessage =
   | { type: "event"; taskId: string; event: TaskEvent }

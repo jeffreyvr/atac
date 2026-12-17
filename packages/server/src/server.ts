@@ -41,7 +41,7 @@ export type ServerOptions = {
   home?: string;
 };
 
-type AppWsData = { kind: "app"; unsubscribes: Map<string, () => void>; stopTask: () => void; stopAgents: () => void };
+type AppWsData = { kind: "app"; unsubscribes: Map<string, () => void>; stopTask: () => void; stopAgents: () => void; active: boolean };
 /** Terminal scope for installing and signing in to agent CLIs, outside any task. Shells start in the home folder. */
 const AGENT_SETUP = "agentsetup";
 
@@ -89,7 +89,8 @@ export function startServer(opts: ServerOptions) {
   const dictation = new Dictation(db, join(opts.dataDir, "whisper"));
   const mcpTokens = new McpTokens(db);
   const remoteMcp = new RemoteMcp(mcpTokens, tasks, agents);
-  const push = new Push(db, tasks, opts.origins);
+  const appSockets = new Set<AppWsData>();
+  const push = new Push(db, tasks, opts.origins, () => [...appSockets].some((s) => s.active));
   const setup = new Setup(db, agents, github, previews);
   const sources = new ProjectSources(db, tasks, github);
   const skills = new Skills(db, join(opts.dataDir, "skills"), opts.home);
@@ -557,7 +558,7 @@ export function startServer(opts: ServerOptions) {
         if (path === "/ws") {
           if (!authed) return error("Sign in first", 401);
           if (!trustedOrigin(req)) return error("Origin not allowed", 403);
-          const data: WsData = { kind: "app", unsubscribes: new Map(), stopTask: () => {}, stopAgents: () => {} };
+          const data: WsData = { kind: "app", unsubscribes: new Map(), stopTask: () => {}, stopAgents: () => {}, active: false };
           return server.upgrade(req, { data }) ? undefined : error("Upgrade failed", 400);
         }
         if (path === "/ws/terminal") {
@@ -598,6 +599,7 @@ export function startServer(opts: ServerOptions) {
         if (ws.data.kind === "preview") return previewSocket.open(ws as ServerWebSocket<PreviewWsData>);
         if (ws.data.kind === "terminal") return terminals.attach(ws.data.taskId, ws.data.termId, ws, ws.data.cols, ws.data.rows);
         const data = ws.data;
+        appSockets.add(data);
         data.stopTask = tasks.subscribe({ onEvent() {}, onTask: (task) => send(ws, { type: "task", task }), onRemove: (taskId) => send(ws, { type: "task_removed", taskId }) });
         data.stopAgents = agents.subscribe(() => send(ws, { type: "agents", agents: agents.list() }));
       },
@@ -647,11 +649,14 @@ export function startServer(opts: ServerOptions) {
         } else if (msg.type === "unsubscribe") {
           data.unsubscribes.get(msg.taskId)?.();
           data.unsubscribes.delete(msg.taskId);
+        } else if (msg.type === "presence") {
+          data.active = msg.active === true;
         }
       },
       close(ws, code, reason) {
         if (ws.data.kind === "preview") return previewSocket.close(ws as ServerWebSocket<PreviewWsData>, code, reason);
         if (ws.data.kind === "terminal") return terminals.detach(ws.data.taskId, ws.data.termId, ws);
+        appSockets.delete(ws.data);
         ws.data.stopTask();
         ws.data.stopAgents();
         for (const stop of ws.data.unsubscribes.values()) stop();

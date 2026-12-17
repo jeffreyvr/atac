@@ -3,7 +3,7 @@ import { selectChoices, type AgentConfig, type PermissionOption, type Project, t
 import { existsSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { AgentProcess, parseConfig, type AgentStore } from "./agents.ts";
-import type { McpServer } from "@agentclientprotocol/sdk";
+import type { McpServer } from "@agentclientprotocol/sdk/unstable";
 import { UserError } from "./errors.ts";
 import * as gitOps from "./git.ts";
 import { findProjectIcon } from "./icons.ts";
@@ -88,6 +88,7 @@ export function latestTurn(events: TaskEvent[]) {
 export class TaskManager {
   private agents = new Map<string, AgentProcess>();
   private stopping = new Set<string>();
+  private shutDown = false;
   private questions = new Map<string, { taskId: string; resolve(answer: any): void } & Question>();
   private mergesAfterTurn = new Map<string, Merge & { message: string }>();
   private mergesFromReview = new Map<string, Merge>();
@@ -345,6 +346,7 @@ export class TaskManager {
       row.worktree,
       {
         onUpdate: (update) => this.append(taskId, { type: "update", update }),
+        onQuota: (pools) => this.agentStore.reportQuota(row.agent_id, pools),
         onPermission: (toolCall, options, signal) => this.askPermission(taskId, toolCall, options, signal),
         onExit: (message) => {
           this.agents.delete(taskId);
@@ -358,6 +360,11 @@ export class TaskManager {
       this.mcpServers(taskId),
       await this.agentEnv().catch(() => ({})),
     );
+    if (this.shutDown) {
+      this.stopping.add(taskId);
+      agent.kill();
+      throw new Error("ATAC is shutting down");
+    }
     this.agents.set(taskId, agent);
     this.db.run("UPDATE tasks SET acp_session_id = ? WHERE id = ?", [agent.sessionId, taskId]);
     if (!agent.resumed && agent.configOptions.length) this.agentStore.setOptions(row.agent_id, agent.configOptions);
@@ -582,6 +589,7 @@ export class TaskManager {
   }
 
   shutdown() {
+    this.shutDown = true;
     for (const [id, agent] of this.agents) this.stopping.add(id), agent.kill();
   }
 

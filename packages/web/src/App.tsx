@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, ApiError } from "./api.ts";
 import { AuthScreen } from "./AuthScreen.tsx";
 import { DesktopSignIn } from "./DesktopSignIn.tsx";
+import { handleDesktopMenu } from "./desktop.ts";
 import { Alert, IconButton, Menu, MenuItem, MenuLabel, ProjectIcon, StatusBadge } from "./components/index.ts";
 import { Home } from "./Home.tsx";
 import { navigate, useRoute } from "./router.ts";
@@ -53,6 +54,7 @@ export function App() {
   const sidebarWidth = useSidebarWidth();
   const [searching, setSearching] = useState(false);
   const keys = useBindings();
+  useEffect(() => handleDesktopMenu({ settings: () => openSettings("sectionList") }), []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Off a Mac these are Ctrl keys, which terminals and the code editor need (kill line, Tab, tmux prefix).

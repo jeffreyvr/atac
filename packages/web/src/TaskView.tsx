@@ -1,4 +1,4 @@
-import type { ContentBlock, ToolCallContent } from "@agentclientprotocol/sdk";
+import type { ContentBlock, ToolCallContent } from "@agentclientprotocol/sdk/unstable";
 import type { HistoryPage, PromptAttachment, Task, TaskEvent } from "@atac/shared";
 import {
   AppWindow,
@@ -130,7 +130,7 @@ export function TaskView({ task, tab, app }: { task: Task; tab: TaskTab; app: Ap
           ))}
         </Tabs>
       </header>
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden border-t border-border bg-bg lg:mr-2 lg:rounded-t-lg lg:border-x">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden border-t border-border bg-bg lg:mr-2 lg:rounded-t-lg lg:border-x lg:group-data-[collapsed]/main:ml-2">
       {menuError && (
         <div className="px-3 pt-2 sm:px-5">
           <Alert>{menuError}</Alert>
@@ -478,6 +478,10 @@ type FeedProps = {
 function Feed({ task, events, before, onOlder, loading, app }: FeedProps) {
   const agent = app.agents.find((a) => a.id === task.agentId);
   const items = useMemo(() => toFeed(events, task.id), [events, task.id]);
+  const context = useMemo(() => {
+    const u = events.findLast((e) => e.type === "update" && e.update.sessionUpdate === "usage_update");
+    return u?.type === "update" && u.update.sessionUpdate === "usage_update" ? { used: u.update.used, size: u.update.size } : null;
+  }, [events]);
   const working = task.status === "running" || task.status === "waiting";
   const answers = useMemo(() => {
     const ends = new Map<number, string>();
@@ -719,6 +723,7 @@ function Feed({ task, events, before, onOlder, loading, app }: FeedProps) {
                       only={COMPOSER_OPTIONS}
                       value={{ ...agent.defaults, ...task.config }}
                       onChange={(config) => act(() => api.setTaskConfig(task.id, config))}
+                      usage={{ context, quota: agent.quota }}
                     />
                   )
                 }
@@ -743,13 +748,23 @@ function Feed({ task, events, before, onOlder, loading, app }: FeedProps) {
   );
 }
 
+function MiddleTruncate({ text, tail = 12 }: { text: string; tail?: number }) {
+  const cut = Math.max(0, text.length - tail);
+  return (
+    <span className="flex min-w-0" title={text}>
+      <span className="truncate">{text.slice(0, cut)}</span>
+      <span className="shrink-0 whitespace-pre">{text.slice(cut)}</span>
+    </span>
+  );
+}
+
 function TaskBranchLine({ task, app }: { task: Task; app: AppData }) {
   const project = app.projects.find((p) => p.id === task.projectId);
   return (
     <div className="flex min-w-0 items-center gap-4 px-3 pb-1 text-xs text-subtle">
       <span className="flex min-w-0 items-center gap-1.5" title={`Started from ${task.baseRef}, and merges into it`}>
         <GitBranch className="size-3.5 shrink-0" />
-        <span className="truncate">{task.branch}</span>
+        <MiddleTruncate text={task.branch} />
         <span className="shrink-0">from {task.baseRef}</span>
       </span>
       {project && (
@@ -880,8 +895,71 @@ function Review({ task, events, reload }: { task: Task; events: TaskEvent[]; rel
 
   return (
     <>
+      {!closed && (
+        <div className="flex h-11 shrink-0 items-center gap-1 border-b border-border pr-2 pl-4">
+          <p className="flex min-w-0 flex-1 items-center gap-2 text-xs text-subtle">
+            {files?.length ? (
+              <>
+                <span className="truncate">
+                  {files.length} file{files.length > 1 ? "s" : ""}
+                  <span className="max-sm:hidden"> changed against {task.baseRef}</span>
+                </span>
+                <span className="shrink-0 font-medium text-success">+{total!.a}</span>
+                <span className="shrink-0 font-medium text-danger">−{total!.r}</span>
+              </>
+            ) : (
+              <span className="truncate">Against {task.baseRef}</span>
+            )}
+          </p>
+          <IconButton
+            icon={Trash2}
+            label="Discard this task"
+            size="sm"
+            className="hover:bg-danger/10 hover:text-danger"
+            disabled={busy}
+            onClick={() => confirm("Discard this task and delete its branch?") && act(() => api.discard(task.id))}
+          />
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={GitPullRequest}
+            disabled={busy || working || !files?.length}
+            onClick={() => act(() => api.openPullRequest(task.id), (pr) => ("delegated" in pr ? delegatedNote : `Pull request #${pr.number}: ${pr.url}`))}
+          >
+            Open PR
+          </Button>
+          <Menu
+            trigger={({ toggle }) => (
+              <Button variant="primary" size="sm" icon={GitMerge} disabled={busy || working || !files?.length} onClick={toggle}>
+                Merge <ChevronDown className="size-3.5 opacity-70" />
+              </Button>
+            )}
+          >
+            {(close) => (
+              <>
+                <MenuItem icon={<GitMerge className="size-4" />} onClick={() => (close(), act(() => api.merge(task.id, false, keepOpen), (r) => ("delegated" in r ? delegatedNote : "")))}>
+                  Merge into {task.baseRef}
+                </MenuItem>
+                <MenuItem icon={<Upload className="size-4" />} onClick={() => (close(), act(() => api.merge(task.id, true, keepOpen), (r) => ("delegated" in r ? delegatedNote : "")))}>
+                  Merge and push {task.baseRef}
+                </MenuItem>
+                <MenuItem icon={keepOpen ? <SquareCheck className="size-4" /> : <Square className="size-4" />} active={keepOpen} onClick={toggleKeepOpen}>
+                  Keep the task open after merging
+                </MenuItem>
+                <MenuSeparator />
+                <MenuItem
+                  icon={<Upload className="size-4" />}
+                  onClick={() => (close(), act(() => api.pushBranch(task.id), (r) => ("delegated" in r ? delegatedNote : `Pushed ${r.branch} to origin.`)))}
+                >
+                  Push this branch only
+                </MenuItem>
+              </>
+            )}
+          </Menu>
+        </div>
+      )}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-4xl space-y-3 px-3 py-5 sm:px-6">
+        <div className="mx-auto max-w-4xl space-y-3 px-3 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-6">
           {files === null ? null : files.length === 0 ? (
             closed ? (
               <div className="flex flex-col items-center gap-3 py-16 text-center">
@@ -918,11 +996,6 @@ function Review({ task, events, reload }: { task: Task; events: TaskEvent[]; rel
             )
           ) : (
             <>
-              <p className="flex items-center gap-2 px-1 text-xs text-subtle">
-                {files.length} file{files.length > 1 ? "s" : ""} changed against {task.baseRef}
-                <span className="font-medium text-success">+{total!.a}</span>
-                <span className="font-medium text-danger">−{total!.r}</span>
-              </p>
               {files.map((f) => {
                 const isOpen = !collapsed.has(f.path);
                 return (
@@ -956,58 +1029,6 @@ function Review({ task, events, reload }: { task: Task; events: TaskEvent[]; rel
           <Alert tone="success">{done && <Linkified text={done} />}</Alert>
         </div>
       </div>
-      {!closed && (
-        <footer className="safe-bottom px-3 pt-3 sm:px-6">
-          <div className="mx-auto flex max-w-4xl items-center gap-2">
-            <Button
-              variant="danger"
-              icon={Trash2}
-              disabled={busy}
-              onClick={() => confirm("Discard this task and delete its branch?") && act(() => api.discard(task.id))}
-            >
-              Discard
-            </Button>
-            <Button
-              variant="outline"
-              icon={GitPullRequest}
-              className="ml-auto"
-              disabled={busy || working || !files?.length}
-              onClick={() => act(() => api.openPullRequest(task.id), (pr) => ("delegated" in pr ? delegatedNote : `Pull request #${pr.number}: ${pr.url}`))}
-            >
-              Open PR
-            </Button>
-            <Menu
-              side="top"
-              trigger={({ toggle }) => (
-                <Button variant="primary" icon={GitMerge} className="w-full sm:w-auto" disabled={busy || working || !files?.length} onClick={toggle}>
-                  Merge <ChevronDown className="size-3.5 opacity-70" />
-                </Button>
-              )}
-            >
-              {(close) => (
-                <>
-                  <MenuItem icon={<GitMerge className="size-4" />} onClick={() => (close(), act(() => api.merge(task.id, false, keepOpen), (r) => ("delegated" in r ? delegatedNote : "")))}>
-                    Merge into {task.baseRef}
-                  </MenuItem>
-                  <MenuItem icon={<Upload className="size-4" />} onClick={() => (close(), act(() => api.merge(task.id, true, keepOpen), (r) => ("delegated" in r ? delegatedNote : "")))}>
-                    Merge and push {task.baseRef}
-                  </MenuItem>
-                  <MenuItem icon={keepOpen ? <SquareCheck className="size-4" /> : <Square className="size-4" />} active={keepOpen} onClick={toggleKeepOpen}>
-                    Keep the task open after merging
-                  </MenuItem>
-                  <MenuSeparator />
-                  <MenuItem
-                    icon={<Upload className="size-4" />}
-                    onClick={() => (close(), act(() => api.pushBranch(task.id), (r) => ("delegated" in r ? delegatedNote : `Pushed ${r.branch} to origin.`)))}
-                  >
-                    Push this branch only
-                  </MenuItem>
-                </>
-              )}
-            </Menu>
-          </div>
-        </footer>
-      )}
     </>
   );
 }

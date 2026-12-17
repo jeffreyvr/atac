@@ -784,6 +784,31 @@ test("subscribed devices get a push when a thread needs the user and when it fin
   await call("POST", `/api/tasks/${task.id}/discard`);
 });
 
+test("threads push no notification while someone is using ATAC on any device", async () => {
+  const sent: string[] = [];
+  app.push.send = async (_sub, payload) => (sent.push(JSON.parse(payload).tag), undefined as any);
+  const keys = { p256dh: "BNcRdreALRFXTkOOUHK1EtK2wtaz5Ry4YfYCA_0QTpQtUbVlUls0VJXg7A8u-Ts1XbjhazAkj7I99e8QcYP7DkM", auth: "tBHItJI5svbpez7KI4CCXg" };
+  await call("POST", "/api/push", { endpoint: "https://push.example/phone", keys });
+  const ws = new WebSocket(`ws://127.0.0.1:${app.server.port}/ws`, { headers: { cookie, origin: base } } as any);
+  await new Promise((resolve) => (ws.onopen = resolve));
+  ws.send(JSON.stringify({ type: "presence", active: true }));
+  await Bun.sleep(50);
+
+  const [project] = (await call("GET", "/api/projects")).body;
+  const watched = (await call("POST", "/api/tasks", { projectId: project.id, agentId: "fake", prompt: "watched" })).body;
+  await until(async () => ((await call("GET", `/api/tasks/${watched.id}`)).body.status === "waiting" ? true : undefined));
+  await Bun.sleep(100);
+  expect(sent).not.toContain(watched.id);
+
+  ws.send(JSON.stringify({ type: "presence", active: false }));
+  await Bun.sleep(50);
+  const away = (await call("POST", "/api/tasks", { projectId: project.id, agentId: "fake", prompt: "away" })).body;
+  await until(async () => (sent.includes(away.id) ? true : undefined));
+  ws.close();
+  await call("POST", "/api/push/unsubscribe", { endpoint: "https://push.example/phone" });
+  for (const t of [watched, away]) await call("POST", `/api/tasks/${t.id}/discard`);
+});
+
 test("GitHub device sign-in stores the token, fills in the commit identity, and the setup checklist follows", async () => {
   const gh = app.github;
   gh.ghToken = async () => null;
@@ -1147,4 +1172,18 @@ test("a preview's WebSockets pass through the proxy, with the app's chosen subpr
   expect(seen).toHaveLength(1);
   previews.states.delete(task.id);
   echo.stop(true);
+});
+
+test("agents that support ACP quota report it when a session starts and push changes later", async () => {
+  const quota = async () => ((await call("GET", "/api/agents")).body as any[]).find((a) => a.id === "fake").quota;
+  const fiveHour = async () => (await quota())?.pools[0]?.meters[0]?.usedPercent;
+  await call("POST", "/api/agents/fake/probe");
+  expect(await until(async () => ((await fiveHour()) === 5 ? true : undefined))).toBe(true);
+  expect((await quota()).pools[0]).toMatchObject({ poolId: "plan", label: "Plan usage", meters: [{ meterId: "five_hour", label: "5-hour limit" }] });
+
+  const [project] = (await call("GET", "/api/projects")).body;
+  const task = (await call("POST", "/api/tasks", { projectId: project.id, agentId: "fake", prompt: "quota", start: false })).body;
+  await call("POST", `/api/tasks/${task.id}/prompt`, { text: "use 85% of the plan" });
+  expect(await until(async () => ((await fiveHour()) === 85 ? true : undefined))).toBe(true);
+  await call("POST", `/api/tasks/${task.id}/discard`);
 });

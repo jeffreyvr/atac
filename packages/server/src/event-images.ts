@@ -24,7 +24,6 @@ const stripped = (b: Block, href: string): Block =>
     ? { ...b, data: "", _meta: { ...b._meta, atacHref: href } }
     : { ...b, resource: { ...b.resource, blob: "" }, _meta: { ...b._meta, atacHref: href } };
 
-/** Session updates the web app draws. The rest (usage, slash-command lists, session titles) only cost bytes on the wire. */
 const shownUpdates = new Set(["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan"]);
 
 /** A tool's text output, diffs and terminals stay on the server: the feed shows a tool's title, status and files only. */
@@ -46,6 +45,10 @@ export function forClient(taskId: string, event: TaskEvent): TaskEvent | null {
     return { ...event, toolCall: { toolCallId, title, kind } };
   }
   if (event.type !== "update") return event;
+  if (event.update.sessionUpdate === "usage_update") {
+    const { used, size } = event.update;
+    return { ...event, update: { sessionUpdate: "usage_update", used, size } };
+  }
   const u = event.update as Record<string, unknown> & { sessionUpdate: string; content?: unknown };
   if (!shownUpdates.has(u.sessionUpdate)) return null;
   let n = 0;

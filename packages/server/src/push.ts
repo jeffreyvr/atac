@@ -28,6 +28,7 @@ export class Push {
     private db: Database,
     tasks: TaskManager,
     origins: string[] = [],
+    private someoneActive: () => boolean = () => false,
   ) {
     this.subject = vapidSubject(origins);
     const saved = db.query<{ value: string }, [string]>("SELECT value FROM settings WHERE key = ?").get("push_keys");
@@ -40,6 +41,7 @@ export class Push {
         const before = this.last.get(t.id);
         this.last.set(t.id, t.status);
         if (before === t.status) return;
+        if (this.someoneActive()) return;
         const message = this.messageFor(t, before, tasks);
         if (message) void this.notify(message);
       },

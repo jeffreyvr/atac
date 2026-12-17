@@ -11,8 +11,9 @@ import {
   type SessionUpdate,
   type StopReason,
   type ToolCallUpdate,
-} from "@agentclientprotocol/sdk";
-import type { AgentConfig, AgentInfo, AgentPreset } from "@atac/shared";
+  type QuotaPool,
+} from "@agentclientprotocol/sdk/unstable";
+import type { AgentConfig, AgentInfo, AgentPreset, AgentQuota } from "@atac/shared";
 import type { Database } from "bun:sqlite";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
@@ -202,13 +203,25 @@ export class AgentStore {
   }
 
   list(): AgentInfo[] {
-    return this.db.query<AgentRow, []>("SELECT * FROM agents ORDER BY created_at, id").all().map(toInfo);
+    return this.db.query<AgentRow, []>("SELECT * FROM agents ORDER BY created_at, id").all().map((r) => ({ ...toInfo(r), quota: this.quota(r.id) }));
   }
 
   get(id: string): AgentInfo {
     const row = this.db.query<AgentRow, [string]>("SELECT * FROM agents WHERE id = ?").get(id);
     if (!row) throw new UserError("Unknown agent");
-    return toInfo(row);
+    return { ...toInfo(row), quota: this.quota(id) };
+  }
+
+  private quota(id: string): AgentQuota | null {
+    const row = this.db.query<{ value: string }, [string]>("SELECT value FROM settings WHERE key = ?").get(`agent_quota:${id}`);
+    return row ? (JSON.parse(row.value) as AgentQuota) : null;
+  }
+
+  reportQuota(id: string, pools: QuotaPool[]) {
+    const before = this.quota(id);
+    const quota: AgentQuota = { pools, reportedAt: Date.now() };
+    this.db.run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [`agent_quota:${id}`, JSON.stringify(quota)]);
+    if (JSON.stringify(before?.pools) !== JSON.stringify(pools)) this.changed();
   }
 
   spec(id: string): AgentSpec {
@@ -288,13 +301,14 @@ export class AgentStore {
     const cwd = mkdtempSync(join(this.probeDir, `${id}-`));
     let timedOut = false;
     let timer: Timer | undefined;
-    const starting = AgentProcess.start(spec, cwd, { onUpdate() {}, onPermission: async () => null, onExit() {} });
+    const starting = AgentProcess.start(spec, cwd, { onUpdate() {}, onQuota: (pools) => this.reportQuota(id, pools), onPermission: async () => null, onExit() {} });
     starting.then((a) => timedOut && a.kill(), () => {});
     try {
       const agent = await Promise.race([
         starting,
         new Promise<never>((_, reject) => (timer = setTimeout(() => ((timedOut = true), reject(new Error("it did not answer within 2 minutes"))), 120_000))),
       ]);
+      await Promise.race([agent.quotaRead, Bun.sleep(5000)]);
       agent.kill();
       this.setOptions(id, agent.configOptions);
     } catch (e) {
@@ -307,7 +321,7 @@ export class AgentStore {
   }
 }
 
-function toInfo(r: AgentRow): AgentInfo {
+function toInfo(r: AgentRow): Omit<AgentInfo, "quota"> {
   const def = PRESETS.find((p) => p.id === r.preset);
   return {
     id: r.id,
@@ -329,6 +343,7 @@ export function parseConfig(value: unknown): AgentConfig {
 
 export type AgentHandlers = {
   onUpdate(update: SessionUpdate): void;
+  onQuota(pools: QuotaPool[]): void;
   onPermission(toolCall: ToolCallUpdate, options: PermissionOption[], signal: AbortSignal): Promise<string | null>;
   onExit(message: string): void;
 };
@@ -376,6 +391,7 @@ export class AgentProcess {
         if (params.update.sessionUpdate === "config_option_update" && self) self.configOptions = params.update.configOptions;
         if (!self?.replaying) handlers.onUpdate(params.update);
       })
+      .onNotification("quota/status_update", ({ params }) => handlers.onQuota(params.pools))
       .onRequest("session/request_permission", async ({ params, signal }) => {
         const optionId = await handlers.onPermission(params.toolCall, params.options, signal);
         return { outcome: optionId ? { outcome: "selected", optionId } : { outcome: "cancelled" } };
@@ -400,18 +416,30 @@ export class AgentProcess {
         self.configOptions = loaded.configOptions ?? self.configOptions;
         self.promptCapabilities = init.agentCapabilities?.promptCapabilities ?? {};
         self.replaying = false;
+        if (init.agentCapabilities?.quota) self.readQuota(handlers);
         return self;
       }
       const created = await conn.agent.request("session/new", { cwd, mcpServers });
       self = new AgentProcess(proc, conn, created.sessionId, false);
       self.configOptions = created.configOptions ?? [];
       self.promptCapabilities = init.agentCapabilities?.promptCapabilities ?? {};
+      if (init.agentCapabilities?.quota) self.readQuota(handlers);
       return self;
     } catch (error) {
       proc.kill();
       const detail = stderrTail.trim() ? `\n${stderrTail.trim()}` : "";
       throw new Error(`${error instanceof Error ? error.message : String(error)}${detail}`);
     }
+  }
+
+  quotaRead: Promise<void> = Promise.resolve();
+
+  /** Agents push quota changes but never replay them, so a new connection asks once. Some read it through the live session. */
+  private readQuota(handlers: AgentHandlers) {
+    this.quotaRead = this.conn.agent.request("quota/status", {}).then(
+      (res) => handlers.onQuota(res.pools),
+      () => {},
+    );
   }
 
   async setConfig(configId: string, value: string | boolean) {
