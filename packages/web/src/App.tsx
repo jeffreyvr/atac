@@ -48,6 +48,7 @@ export function App() {
       return !c;
     });
   }, []);
+  const sidebarWidth = useSidebarWidth();
   const [searching, setSearching] = useState(false);
   const keys = useBindings();
   useEffect(() => {
@@ -131,9 +132,10 @@ export function App() {
 
   return (
     <div className="flex h-full bg-surface">
-      <aside className={`safe-top hidden w-68 shrink-0 flex-col bg-surface ${collapsed ? "" : "lg:flex"}`}>
-        <div className="flex h-11 shrink-0 items-center gap-0.5 pr-2 pl-4">
-          <span className="mr-auto font-brand text-[11px] tracking-[0.2em] text-subtle select-none">ATAC</span>
+      <aside style={{ width: sidebarWidth.width }} className={`safe-top relative hidden shrink-0 flex-col bg-surface ${collapsed ? "" : "lg:flex"}`}>
+        <SidebarResizer {...sidebarWidth} />
+        <div data-tauri-drag-region className="flex h-11 shrink-0 items-center gap-0.5 pr-2 pl-4">
+          <span className="mr-auto font-brand text-[11px] tracking-[0.2em] text-subtle select-none titlebar:invisible">ATAC</span>
           <SidebarControls onSearch={() => setSearching(true)} onToggle={toggleSidebar} />
         </div>
         <div className="flex items-center gap-0.5 pt-1 pr-2 pb-1 pl-4">
@@ -210,11 +212,12 @@ export function App() {
 
       {/* The status bar shows what's behind it, so on a phone the strip takes the color of the screen's top: the tabs of a thread, Home's page. */}
       <main
+        data-tauri-drag-region
         data-collapsed={collapsed || undefined}
         className={`safe-top group/main relative flex min-w-0 flex-1 flex-col bg-surface ${route.name === "task" ? "" : "max-lg:bg-bg"}`}
       >
         {collapsed && (
-          <div className="absolute top-1.5 left-2 z-20 hidden gap-0.5 lg:flex">
+          <div className="absolute top-1.5 left-2 z-20 hidden gap-0.5 lg:flex titlebar:left-20">
             <SidebarControls onSearch={() => setSearching(true)} onToggle={toggleSidebar} collapsed />
           </div>
         )}
@@ -250,6 +253,75 @@ function SidebarControls({ onSearch, onToggle, collapsed }: { onSearch(): void; 
       <IconButton icon={Search} label={`Search (${formatCombo(keys.search)})`} size="sm" onClick={onSearch} />
       <IconButton icon={PanelLeft} label={`${collapsed ? "Show" : "Hide"} sidebar (${formatCombo(keys.sidebar)})`} size="sm" onClick={onToggle} />
     </>
+  );
+}
+
+const WIDTH_KEY = "atac.sidebarWidth";
+const DEFAULT_WIDTH = 272;
+const MIN_WIDTH = 200;
+const MAX_WIDTH = 480;
+const clampWidth = (w: number) => Math.round(Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, w)));
+
+function useSidebarWidth() {
+  const [width, setWidthState] = useState(() => {
+    const saved = Number(localStorage.getItem(WIDTH_KEY));
+    return saved ? clampWidth(saved) : DEFAULT_WIDTH;
+  });
+  const setWidth = useCallback((w: number) => {
+    const next = clampWidth(w);
+    localStorage.setItem(WIDTH_KEY, String(next));
+    setWidthState(next);
+  }, []);
+  return { width, setWidth };
+}
+
+function SidebarResizer({ width, setWidth }: { width: number; setWidth(w: number): void }) {
+  const [dragging, setDragging] = useState(false);
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    const startWidth = width;
+    setDragging(true);
+    document.documentElement.style.cursor = "col-resize";
+    const onMove = (ev: PointerEvent) => setWidth(startWidth + ev.clientX - startX);
+    const onUp = () => {
+      setDragging(false);
+      document.documentElement.style.cursor = "";
+      handle.removeEventListener("pointermove", onMove);
+      handle.removeEventListener("pointerup", onUp);
+      handle.removeEventListener("pointercancel", onUp);
+    };
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", onUp);
+    handle.addEventListener("pointercancel", onUp);
+  };
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize sidebar"
+      aria-valuemin={MIN_WIDTH}
+      aria-valuemax={MAX_WIDTH}
+      aria-valuenow={width}
+      tabIndex={0}
+      onPointerDown={onPointerDown}
+      onDoubleClick={() => setWidth(DEFAULT_WIDTH)}
+      onKeyDown={(e) => {
+        const step = e.shiftKey ? 40 : 10;
+        if (e.key === "ArrowLeft") setWidth(width - step);
+        else if (e.key === "ArrowRight") setWidth(width + step);
+        else return;
+        e.preventDefault();
+      }}
+      className="group/resize absolute inset-y-0 -right-1.5 z-30 flex w-3 cursor-col-resize touch-none justify-center outline-none"
+    >
+      <span
+        className={`w-px transition-colors delay-100 group-hover/resize:bg-border-strong group-focus-visible/resize:bg-border-strong ${dragging ? "bg-border-strong" : ""}`}
+      />
+    </div>
   );
 }
 

@@ -91,7 +91,10 @@ export function TaskView({ task, tab, app }: { task: Task; tab: TaskTab; app: Ap
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex items-end gap-1 px-2 pt-1.5 lg:group-data-[collapsed]/main:pl-20">
+      <header
+        data-tauri-drag-region
+        className="flex items-end gap-1 px-2 pt-1.5 lg:group-data-[collapsed]/main:pl-20 titlebar:max-lg:pl-20 titlebar:lg:group-data-[collapsed]/main:pl-38"
+      >
         <IconButton icon={ArrowLeft} label="Back" size="sm" className="mb-0.5 lg:hidden" onClick={() => navigate("/")} />
         <Tabs className="flex-1">
           {(

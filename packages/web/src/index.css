@@ -3,6 +3,8 @@
 @import "@fontsource-variable/jetbrains-mono";
 @import "@fontsource/michroma/latin-400.css";
 
+@custom-variant titlebar (&:where([data-titlebar="overlay"] *));
+
 @theme inline {
   --font-sans: "Geist Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-brand: "Michroma", var(--font-sans);

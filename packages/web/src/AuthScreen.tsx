@@ -3,6 +3,7 @@ import { ExternalLink, Fingerprint, KeyRound } from "lucide-react";
 import { useState } from "react";
 import { api } from "./api.ts";
 import { Alert, Button, errorMessage, Input, Logo } from "./components/index.ts";
+import { inDesktopApp } from "./desktop.ts";
 import { navigate } from "./router.ts";
 
 function deviceName() {
@@ -15,7 +16,6 @@ function deviceName() {
   return "Browser";
 }
 
-const inDesktopApp = !!(window as { __ATAC_DESKTOP__?: boolean }).__ATAC_DESKTOP__;
 const SIGN_IN_WITH_BROWSER = "/desktop/sign-in-with-browser";
 
 export function AuthScreen({ hasCredentials, initialCode, onDone }: { hasCredentials: boolean; initialCode?: string; onDone(): void }) {
@@ -51,7 +51,7 @@ export function AuthScreen({ hasCredentials, initialCode, onDone }: { hasCredent
     });
 
   return (
-    <div className="flex min-h-full items-center justify-center p-6">
+    <div data-tauri-drag-region className="flex min-h-full items-center justify-center p-6">
       <div className="w-full max-w-sm space-y-8">
         <div className="space-y-3 text-center">
           <div className="mx-auto flex size-14 items-center justify-center rounded-xl bg-accent text-accent-fg">

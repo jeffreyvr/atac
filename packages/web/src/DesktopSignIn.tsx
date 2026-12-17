@@ -24,7 +24,7 @@ export function DesktopSignIn({ port, state, challenge }: { port: number; state:
   }
 
   return (
-    <div className="flex min-h-full items-center justify-center p-6">
+    <div data-tauri-drag-region className="flex min-h-full items-center justify-center p-6">
       <div className="w-full max-w-sm space-y-8">
         <div className="space-y-3 text-center">
           <div className="mx-auto flex size-14 items-center justify-center rounded-xl bg-accent text-accent-fg">

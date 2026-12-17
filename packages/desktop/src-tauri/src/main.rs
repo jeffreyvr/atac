@@ -5,12 +5,14 @@ mod updates;
 use rand::{distr::Alphanumeric, Rng};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Mutex};
 use std::time::{Duration, Instant};
+use tauri::ipc::CapabilityBuilder;
 use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
@@ -61,6 +63,7 @@ struct AppState {
     /// The Connect screen's own URL, which differs per platform; recorded when it first loads.
     home: Mutex<Option<Url>>,
     sign_in: AtomicU64,
+    draggable: Mutex<HashSet<String>>,
 }
 
 fn random(len: usize) -> String {
@@ -109,6 +112,24 @@ fn host_of(origin: &str) -> String {
 
 fn window(app: &AppHandle) -> Result<WebviewWindow, String> {
     app.get_webview_window("main").ok_or_else(|| "The ATAC window is closed".to_owned())
+}
+
+/// Pages from an ATAC server get no Tauri APIs, except that on the Mac, where the window has no title bar,
+/// dragging their empty top strip moves the window and double-clicking it zooms, as a title bar would.
+fn allow_window_drag(app: &AppHandle, url: &Url) {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let origin = url.origin().ascii_serialization();
+    if !app.state::<AppState>().draggable.lock().unwrap().insert(origin.clone()) {
+        return;
+    }
+    let capability = CapabilityBuilder::new(format!("drag:{origin}"))
+        .remote(format!("{origin}/*"))
+        .window("main")
+        .permission("core:window:allow-start-dragging")
+        .permission("core:window:allow-internal-toggle-maximize");
+    let _ = app.add_capability(capability);
 }
 
 fn go(app: &AppHandle, url: &str, title: &str) -> Result<(), String> {
@@ -428,10 +449,21 @@ fn main() {
 
             let nav = handle.clone();
             let links = handle.clone();
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+            let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
                 .title("ATAC")
                 .inner_size(1280.0, 820.0)
-                .initialization_script("window.__ATAC_DESKTOP__ = true;")
+                .initialization_script(if cfg!(target_os = "macos") {
+                    "window.__ATAC_DESKTOP__ = true; window.__ATAC_TITLEBAR__ = 'overlay';"
+                } else {
+                    "window.__ATAC_DESKTOP__ = true;"
+                });
+            // The traffic lights line up with the web app's sidebar header: 44px tall, 16px left padding.
+            #[cfg(target_os = "macos")]
+            let builder = builder
+                .title_bar_style(tauri::TitleBarStyle::Overlay)
+                .hidden_title(true)
+                .traffic_light_position(tauri::LogicalPosition::new(16.0, 16.0));
+            builder
                 // Tauri's native drag-drop handler swallows file drops, so the page's own drop zones never see them.
                 .disable_drag_drop_handler()
                 // Links that ask for a new window, like a release's download, belong in the browser.
@@ -443,6 +475,10 @@ fn main() {
                 })
                 .on_navigation(move |url| {
                     if url.path() != SIGN_IN_WITH_BROWSER {
+                        // Every page the window shows, since a server's page can move on to another address, like atac.localhost.
+                        if matches!(url.scheme(), "http" | "https") {
+                            allow_window_drag(&nav, url);
+                        }
                         return true;
                     }
                     let origin = url.origin().ascii_serialization();

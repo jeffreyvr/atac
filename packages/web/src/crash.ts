@@ -1,5 +1,7 @@
 declare const __ATAC_VERSION__: string;
 
+import { inDesktopApp } from "./desktop.ts";
+
 export const ISSUES_URL = "https://github.com/jeffreyvr/atac/issues";
 
 export type Crash = { message: string; stack?: string; componentStack?: string };
@@ -9,7 +11,7 @@ export function toCrash(error: unknown, componentStack?: string | null): Crash {
   return { message: String(error), componentStack: componentStack ?? undefined };
 }
 
-const where = () => ((window as { __ATAC_DESKTOP__?: boolean }).__ATAC_DESKTOP__ ? "Desktop app" : "Browser");
+const where = () => (inDesktopApp ? "Desktop app" : "Browser");
 
 /** Leaves out the server's address, since the report goes on a public issue. */
 export function crashDetails(crash?: Crash): string {

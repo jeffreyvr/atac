@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
 import { watchCrashes } from "./crash.ts";
 import { CrashBoundary } from "./CrashScreen.tsx";
+import { inDesktopApp } from "./desktop.ts";
 import "./index.css";
 import { navigate } from "./router.ts";
 import "./theme.ts";
@@ -32,7 +33,7 @@ async function moveToAtacLocalhost(): Promise<boolean> {
  * The Mac app opens new windows in the browser, but a link without target="_blank" would load the other
  * site inside the app window instead. Links to other sites become new-window requests here.
  */
-if ((window as { __ATAC_DESKTOP__?: boolean }).__ATAC_DESKTOP__)
+if (inDesktopApp)
   document.addEventListener(
     "click",
     (e) => {
