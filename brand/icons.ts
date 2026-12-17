@@ -1,4 +1,4 @@
-// Generates ATAC's logo and icon SVGs from one definition of the Peak: the A from the wordmark
+// Generates ATAC's logo, icon SVGs, and splash from one definition of the Peak: the A from the wordmark
 // with its crossbar removed. Run `bun brand/icons.ts`, then render the PNGs (see docs/development.md).
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -51,6 +51,31 @@ const connectHtml = readFileSync(join(root, connect), "utf8");
 const logoTag = /<svg class="logo"[^\n]*<\/svg>/;
 if (!logoTag.test(connectHtml)) throw new Error(`No <svg class="logo"> in ${connect}`);
 files[connect] = connectHtml.replace(logoTag, () => files["packages/web/public/icon.svg"].trim().replace("<svg ", '<svg class="logo" aria-hidden="true" '));
+
+// The web app's splash and the desktop app's loading screen share this mark; each page sets --s-fg, --s-subtle, and --s-line.
+const wordmark = [...readFileSync(join(root, "brand/wordmark.svg"), "utf8").matchAll(/<path d="([^"]+)"/g)].map((m) => `<path d="${m[1]}"/>`).join("");
+const splashMark = `<div class="splash-mark" data-tauri-drag-region><svg class="splash-peak" viewBox="${BOX.x} ${BOX.y} ${BOX.w} ${BOX.h}" aria-hidden="true"><path pathLength="1" d="${PEAK}"/></svg><svg class="splash-word" viewBox="0 0 309.32 62.71" aria-hidden="true">${wordmark}</svg><span class="splash-bar"></span></div>`;
+const splashStyle = `<style class="splash-style">${[
+  ".splash-mark { display: grid; justify-items: center; gap: 22px; }",
+  ".splash-peak { width: 64px; height: 48px; overflow: visible; }",
+  ".splash-peak path { fill: var(--s-fg); fill-opacity: 0; stroke: var(--s-fg); stroke-width: 1.2; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; animation: splash-draw 0.9s cubic-bezier(.65,0,.35,1) forwards, splash-fill 0.5s ease 0.7s forwards; }",
+  ".splash-word { height: 10px; fill: var(--s-subtle); opacity: 0; animation: splash-rise 0.6s ease 0.55s forwards; }",
+  ".splash-bar { position: relative; width: 96px; height: 1px; overflow: hidden; background: var(--s-line); opacity: 0; animation: splash-rise 0.6s ease 0.9s forwards; }",
+  '.splash-bar::after { content: ""; position: absolute; inset: 0; width: 40%; background: linear-gradient(90deg, transparent, var(--s-fg), transparent); animation: splash-sweep 1.4s ease-in-out 1s infinite; transform: translateX(-100%); }',
+  "@keyframes splash-draw { to { stroke-dashoffset: 0; } }",
+  "@keyframes splash-fill { to { fill-opacity: 1; stroke-opacity: 0; } }",
+  "@keyframes splash-rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }",
+  "@keyframes splash-sweep { to { transform: translateX(250%); } }",
+  "@media (prefers-reduced-motion: reduce) { .splash-peak path { animation: none; fill-opacity: 1; stroke-opacity: 0; } .splash-word, .splash-bar { animation: none; opacity: 1; } .splash-bar::after { display: none; } }",
+].join(" ")}</style>`;
+for (const page of ["packages/web/index.html", connect]) {
+  let html = files[page] ?? readFileSync(join(root, page), "utf8");
+  for (const [tag, generated] of [[/<style class="splash-style">[^\n]*<\/style>/, splashStyle], [/<div class="splash-mark"[^\n]*<\/div>/, splashMark]] as const) {
+    if (!tag.test(html)) throw new Error(`No ${tag.source.slice(0, 26)}… in ${page}`);
+    html = html.replace(tag, () => generated);
+  }
+  files[page] = html;
+}
 
 for (const [path, svg] of Object.entries(files)) writeFileSync(join(root, path), svg);
 console.log(`Wrote ${Object.keys(files).join(", ")}`);

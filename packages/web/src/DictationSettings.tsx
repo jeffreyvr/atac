@@ -1,8 +1,8 @@
 import type { DictationEngine, DictationState } from "@atac/shared";
-import { ArrowLeft, Check, Download, KeyRound, LoaderCircle, Trash2 } from "lucide-react";
+import { ArrowLeft, Check, Download, KeyRound, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { dictation } from "./api.ts";
-import { Alert, Button, errorMessage, formatSize, IconButton, Input, SegmentedControl, Select } from "./components/index.ts";
+import { Alert, Button, errorMessage, formatSize, IconButton, Input, SegmentedControl, Select, Loader } from "./components/index.ts";
 import { navigate } from "./router.ts";
 
 const ENGINES: { value: DictationEngine; label: string }[] = [
@@ -106,7 +106,7 @@ export function DictationSettings() {
                   </button>
                   {m.progress !== null ? (
                     <span className="flex items-center gap-1.5 text-xs text-muted tabular-nums">
-                      <LoaderCircle className="size-3.5 animate-spin" />
+                      <Loader className="size-3.5" />
                       {state.runtime === "installing" ? "Installing Whisper" : `${Math.round(m.progress * 100)}%`}
                     </span>
                   ) : m.installed ? (

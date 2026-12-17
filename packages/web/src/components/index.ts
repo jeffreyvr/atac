@@ -6,6 +6,7 @@ export { Button, IconButton, type ButtonProps, type ButtonVariant } from "./Butt
 export { Composer } from "./Composer.tsx";
 export { Input, SecretInput, Select, Textarea, type SelectOption } from "./Field.tsx";
 export { Logo } from "./Logo.tsx";
+export { Loader } from "./Loader.tsx";
 export { Avatar } from "./Avatar.tsx";
 export { Markdown } from "./Markdown.tsx";
 export { Menu, MenuItem, MenuLabel, MenuSeparator } from "./Menu.tsx";

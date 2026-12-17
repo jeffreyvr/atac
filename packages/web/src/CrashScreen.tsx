@@ -1,6 +1,7 @@
 import { Bug, ChevronRight, RotateCw } from "lucide-react";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { Button, CopyButton, Logo } from "./components/index.ts";
+import { hideSplash } from "./splash.ts";
 import { crashDetails, logCrash, reportIssueUrl, toCrash, type Crash } from "./crash.ts";
 
 /** Without it, an error while rendering unmounts the whole app and leaves a blank window. */
@@ -18,6 +19,7 @@ export class CrashBoundary extends Component<{ children: ReactNode }, { crash: C
   }
 
   render() {
+    if (this.state.crash) hideSplash();
     return this.state.crash ? <CrashScreen crash={this.state.crash} /> : this.props.children;
   }
 }

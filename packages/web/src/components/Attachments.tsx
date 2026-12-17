@@ -1,8 +1,9 @@
 import type { PromptAttachment } from "@atac/shared";
-import { FileText, LoaderCircle, TriangleAlert, X } from "lucide-react";
+import { FileText, TriangleAlert, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { uploadFile, uploadUrl } from "../api.ts";
 import { errorMessage } from "./Alert.tsx";
+import { Loader } from "./Loader.tsx";
 
 export type PendingAttachment = {
   id: string;
@@ -101,7 +102,7 @@ export function PendingAttachments({ items, onRemove, disabled }: { items: Pendi
                 </>
               ) : a.progress !== null && a.progress < 1 ? (
                 <>
-                  <LoaderCircle className="size-3 shrink-0 animate-spin" />
+                  <Loader className="size-3 shrink-0" />
                   {Math.round(a.progress * 100)}%
                 </>
               ) : (

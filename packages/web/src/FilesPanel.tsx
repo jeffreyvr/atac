@@ -1,8 +1,8 @@
 import type { Task } from "@atac/shared";
-import { ArrowLeft, Binary, ChevronRight, Ellipsis, File, FileCode, FilePlus, Pencil, Trash2, Folder, FolderOpen, FolderTree, LoaderCircle, RefreshCw, Save, TriangleAlert } from "lucide-react";
+import { ArrowLeft, Binary, ChevronRight, Ellipsis, File, FileCode, FilePlus, Pencil, Trash2, Folder, FolderOpen, FolderTree, RefreshCw, Save, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { deletePath, listFiles, movePath, readFileContent, saveFileContent, type FileChange, type FileContent, type FileEntry, type SaveConflict } from "./api.ts";
-import { Alert, Button, CodeEditor, errorMessage, IconButton, Input, Menu, MenuItem, MenuSeparator } from "./components/index.ts";
+import { Alert, Button, CodeEditor, errorMessage, IconButton, Input, Menu, MenuItem, MenuSeparator, Loader } from "./components/index.ts";
 import { navigate } from "./router.ts";
 
 type FolderState = { entries: FileEntry[] } | { error: string } | "loading";
@@ -247,7 +247,7 @@ function Tree(props: {
   if (!folder || folder === "loading")
     return (
       <div className="flex items-center gap-2 py-1.5 text-sm text-subtle" style={indent}>
-        <LoaderCircle className="size-3.5 animate-spin" /> Loading
+        <Loader className="size-3.5" /> Loading
       </div>
     );
   if ("error" in folder)
@@ -400,7 +400,7 @@ function Editor(props: { task: Task; path: string; refresh: string; onBack(): vo
         {file?.change && <span className={`shrink-0 text-xs font-medium ${changeColors[file.change]}`}>{changeLabels[file.change]}</span>}
         {file && <span className="hidden shrink-0 text-xs text-subtle sm:inline">{formatSize(file.size)}</span>}
         {file?.kind === "text" && (
-          <Button size="sm" variant={dirty ? "primary" : "ghost"} icon={saving ? LoaderCircle : Save} disabled={!dirty || saving} onClick={() => void save()} title={`Save (${saveKey})`}>
+          <Button size="sm" variant={dirty ? "primary" : "ghost"} icon={saving ? Loader : Save} disabled={!dirty || saving} onClick={() => void save()} title={`Save (${saveKey})`}>
             {saving ? "Saving" : "Save"}
           </Button>
         )}
@@ -439,7 +439,7 @@ function Editor(props: { task: Task; path: string; refresh: string; onBack(): vo
           </div>
         ) : !file ? (
           <div className="flex h-full items-center justify-center gap-2 text-sm text-subtle">
-            <LoaderCircle className="size-4 animate-spin" /> Loading
+            <Loader className="size-4" /> Loading
           </div>
         ) : file.kind === "text" ? (
           <CodeEditor key={generation} path={file.path} content={file.content} line={readLine()} onChange={setText} onSave={() => void (dirtyRef.current && save())} />

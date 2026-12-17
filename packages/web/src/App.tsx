@@ -15,6 +15,7 @@ import { socket, useConnected } from "./socket.ts";
 import { DeleteArchivedButton, ProjectMenu } from "./ProjectMenu.tsx";
 import { TaskMenu } from "./TaskMenu.tsx";
 import { TaskView } from "./TaskView.tsx";
+import { hideSplash } from "./splash.ts";
 import { setTopColor } from "./theme.ts";
 
 type SortOrder = "recent" | "name";
@@ -116,6 +117,9 @@ export function App() {
   }, [auth?.authenticated, reload]);
 
   useEffect(() => setTopColor(route.name === "task" ? "--surface" : "--bg"), [route.name]);
+
+  const ready = !!auth && (!auth.authenticated || route.name === "desktop" || !!data);
+  useEffect(() => void (ready && hideSplash()), [ready]);
 
   if (!auth) return null;
   if (!auth.authenticated)

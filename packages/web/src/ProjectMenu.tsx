@@ -1,8 +1,8 @@
 import type { Project, Task } from "@atac/shared";
-import { Check, Ellipsis, ImageMinus, ImageUp, LoaderCircle, RefreshCw, Trash2 } from "lucide-react";
+import { Check, Ellipsis, ImageMinus, ImageUp, RefreshCw, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { api } from "./api.ts";
-import { errorMessage, IconButton, Menu, MenuItem, MenuSeparator } from "./components/index.ts";
+import { errorMessage, IconButton, Menu, MenuItem, MenuSeparator, Loader } from "./components/index.ts";
 import { squareImage } from "./image.ts";
 import { navigate } from "./router.ts";
 
@@ -97,7 +97,7 @@ export function ProjectMenu({ project, tasks, revealOnHover, onChanged, onError 
               </MenuItem>
             )}
             <MenuItem
-              icon={fetching === "busy" ? <LoaderCircle className="size-4 animate-spin" /> : fetching === "done" ? <Check className="size-4" /> : <RefreshCw className="size-4" />}
+              icon={fetching === "busy" ? <Loader className="size-4" /> : fetching === "done" ? <Check className="size-4" /> : <RefreshCw className="size-4" />}
               onClick={() => fetching !== "busy" && void fetchOrigin()}
             >
               {fetching === "busy" ? "Fetching…" : fetching === "done" ? "Fetched" : "Fetch origin"}
@@ -158,7 +158,7 @@ export function DeleteArchivedButton({ archived, onError, className = "" }: { ar
       }}
       className={`flex items-center gap-2.5 rounded-md text-sm transition-colors disabled:opacity-50 ${confirming ? "text-danger hover:bg-danger/10" : "text-subtle hover:bg-hover hover:text-fg"} ${className}`}
     >
-      {busy ? <LoaderCircle className="size-4 shrink-0 animate-spin" /> : <Trash2 className="size-4 shrink-0" />}
+      {busy ? <Loader className="size-4 shrink-0" /> : <Trash2 className="size-4 shrink-0" />}
       {busy ? "Deleting…" : confirming ? `Delete ${count === 1 ? "1 thread" : `${count} threads`} for good?` : "Delete all archived"}
     </button>
   );

@@ -1,7 +1,8 @@
-import { ArrowUp, LoaderCircle, Mic, Plus, Square, X } from "lucide-react";
+import { ArrowUp, Mic, Plus, Square, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { PendingAttachments, type Attachments } from "./Attachments.tsx";
 import { IconButton } from "./Button.tsx";
+import { Loader } from "./Loader.tsx";
 import { Textarea } from "./Field.tsx";
 import { useDictation } from "./useDictation.ts";
 
@@ -156,7 +157,7 @@ export function Composer({
             </span>
           ) : dictation.status === "transcribing" ? (
             <span className="flex items-center gap-2 px-2 text-[13px] text-muted">
-              <LoaderCircle className="size-3.5 animate-spin" />
+              <Loader className="size-3.5" />
               Transcribing…
             </span>
           ) : (
@@ -166,12 +167,12 @@ export function Composer({
         {recording && <IconButton type="button" icon={X} label="Cancel dictation" size="sm" className="order-4 rounded-full!" onClick={dictation.cancel} />}
         <IconButton
           type="button"
-          icon={dictation.status === "transcribing" ? LoaderCircle : Mic}
+          icon={dictation.status === "transcribing" ? Loader : Mic}
           label={recording ? "Stop dictation" : "Dictate"}
           size="sm"
           variant={recording ? "primary" : "secondary"}
           disabled={disabled || dictation.status === "transcribing"}
-          className={`order-4 touch-none select-none rounded-full! ${dictation.status === "transcribing" ? "[&>svg]:animate-spin" : ""}`}
+          className={`order-4 touch-none select-none rounded-full!`}
           onContextMenu={(e) => e.preventDefault()}
           onPointerDown={(e) => {
             if (e.button !== 0) return;

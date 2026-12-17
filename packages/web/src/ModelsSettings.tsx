@@ -1,9 +1,9 @@
 import type { AgentInfo, AgentPreset } from "@atac/shared";
-import { ArrowLeft, Bot, Check, Download, LoaderCircle, LogIn, Pencil, Plus, RefreshCw, SquareTerminal, Trash2 } from "lucide-react";
+import { ArrowLeft, Bot, Check, Download, LogIn, Pencil, Plus, RefreshCw, SquareTerminal, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api, closeTerminal, type AgentSetup } from "./api.ts";
 import type { AppData } from "./App.tsx";
-import { AgentOptions, Alert, Button, errorMessage, IconButton, Input } from "./components/index.ts";
+import { AgentOptions, Alert, Button, errorMessage, IconButton, Input, Loader } from "./components/index.ts";
 import { navigate } from "./router.ts";
 import { TerminalView } from "./TerminalPanel.tsx";
 
@@ -165,10 +165,10 @@ function AgentCard({
             <Button
               size="sm"
               variant="ghost"
-              icon={probing ? LoaderCircle : RefreshCw}
+              icon={probing ? Loader : RefreshCw}
               disabled={probing}
               onClick={onProbe}
-              className={probing ? "[&>svg]:animate-spin" : ""}
+              
             >
               {probing ? "Starting agent" : agent.options ? "Refresh options" : "Detect options"}
             </Button>

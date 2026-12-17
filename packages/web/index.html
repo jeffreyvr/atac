@@ -18,16 +18,45 @@
         document.documentElement.dataset.palette = ["graphite", "slate", "sand"].indexOf(t.palette) >= 0 ? t.palette : "graphite";
         var s = [0.875, 1, 1.0625, 1.125, 1.25][t.textSize];
         if (s) document.documentElement.style.fontSize = s * 100 + "%";
+        if (window.__ATAC_DESKTOP__) document.documentElement.classList.add("splash-continued-from-connect");
       } catch (e) {}
     </script>
+    <style>
+      #splash {
+        --s-bg: var(--bg, #0a0a0a); --s-fg: var(--fg, #f5f5f5); --s-subtle: var(--subtle, #6e6e6e); --s-line: var(--border, #232323);
+        position: fixed; inset: 0; z-index: 2147483647; display: grid; place-items: center;
+        background: var(--s-bg); color: var(--s-fg); transition: opacity 0.4s ease, visibility 0s linear 0.4s;
+      }
+      [data-mode="light"] #splash { --s-bg: var(--bg, #fff); --s-fg: var(--fg, #0a0a0a); --s-subtle: var(--subtle, #8f8f8f); --s-line: var(--border, #e6e6e6); }
+      #splash.out { opacity: 0; visibility: hidden; pointer-events: none; }
+      #splash.out .splash-mark { transform: scale(1.04); }
+      .splash-mark { transition: transform 0.4s ease; }
+      .splash-status { position: absolute; bottom: calc(env(safe-area-inset-bottom) + 48px); left: 0; right: 0; text-align: center;
+        font: 13px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--s-subtle);
+        opacity: 0; animation: splash-rise 0.6s ease 4s forwards; }
+      .splash-continued-from-connect .splash-peak path { animation: none; fill-opacity: 1; stroke-opacity: 0; }
+      .splash-continued-from-connect .splash-word, .splash-continued-from-connect .splash-bar { animation: none; opacity: 1; }
+      .splash-continued-from-connect .splash-bar::after { animation-delay: 0s; }
+      @media (prefers-reduced-motion: reduce) {
+        .splash-status { animation-duration: 0s; }
+        #splash, .splash-mark { transition: none; }
+      }
+    </style>
+    <style class="splash-style">.splash-mark { display: grid; justify-items: center; gap: 22px; } .splash-peak { width: 64px; height: 48px; overflow: visible; } .splash-peak path { fill: var(--s-fg); fill-opacity: 0; stroke: var(--s-fg); stroke-width: 1.2; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; animation: splash-draw 0.9s cubic-bezier(.65,0,.35,1) forwards, splash-fill 0.5s ease 0.7s forwards; } .splash-word { height: 10px; fill: var(--s-subtle); opacity: 0; animation: splash-rise 0.6s ease 0.55s forwards; } .splash-bar { position: relative; width: 96px; height: 1px; overflow: hidden; background: var(--s-line); opacity: 0; animation: splash-rise 0.6s ease 0.9s forwards; } .splash-bar::after { content: ""; position: absolute; inset: 0; width: 40%; background: linear-gradient(90deg, transparent, var(--s-fg), transparent); animation: splash-sweep 1.4s ease-in-out 1s infinite; transform: translateX(-100%); } @keyframes splash-draw { to { stroke-dashoffset: 0; } } @keyframes splash-fill { to { fill-opacity: 1; stroke-opacity: 0; } } @keyframes splash-rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } } @keyframes splash-sweep { to { transform: translateX(250%); } } @media (prefers-reduced-motion: reduce) { .splash-peak path { animation: none; fill-opacity: 1; stroke-opacity: 0; } .splash-word, .splash-bar { animation: none; opacity: 1; } .splash-bar::after { display: none; } }</style>
   </head>
   <body class="h-full">
+    <div id="splash" data-tauri-drag-region role="status" aria-label="Loading ATAC">
+      <div class="splash-mark" data-tauri-drag-region><svg class="splash-peak" viewBox="0 1.25 80.27 60.21" aria-hidden="true"><path pathLength="1" d="M0,61.46 L35.12,1.25 H45.15 L80.27,61.46 H71.49 L40.135,7.70 L8.78,61.46 Z"/></svg><svg class="splash-word" viewBox="0 0 309.32 62.71" aria-hidden="true"><path d="M0,61.46L35.12,1.25h10.03l35.12,60.2h-8.78l-7.53-13.8H16.31l-7.53,13.8H0ZM20.07,41.39h40.14L40.14,6.27l-20.07,35.12Z"/><path d="M116.56,61.46V7.53h-30.1V1.25h67.73v6.27h-30.1v53.93h-7.53Z"/><path d="M147.61,61.46L182.73,1.25h10.03l35.12,60.2h-8.78l-7.53-13.8h-47.66l-7.53,13.8h-8.78ZM167.67,41.39h40.13l-20.07-35.12-20.07,35.12Z"/><path d="M235.4,32.14v-1.57c0-5.33.26-9.8.78-13.42.52-3.62,1.42-6.56,2.7-8.84,1.28-2.27,3.02-4.01,5.23-5.21,2.21-1.2,4.98-2.02,8.33-2.45s7.37-.65,12.07-.65h15.79c5.38,0,9.92.25,13.62.76,3.7.51,6.68,1.52,8.94,3.02,2.26,1.5,3.9,3.71,4.92,6.62,1.02,2.91,1.53,6.77,1.53,11.58h-7.53c0-3.79-.34-6.73-1.02-8.84-.68-2.1-1.82-3.63-3.43-4.57-1.61-.94-3.8-1.52-6.57-1.74-2.77-.22-6.26-.33-10.46-.33h-15.79c-3.74,0-6.89.11-9.45.33-2.56.22-4.64.73-6.25,1.53-1.61.8-2.84,2.06-3.68,3.78-.85,1.72-1.43,4.08-1.74,7.05-.31,2.98-.47,6.77-.47,11.37v1.57c0,4.44.16,8.13.47,11.05.31,2.93.89,5.27,1.74,7.02.85,1.75,2.08,3.06,3.68,3.92,1.61.86,3.69,1.42,6.25,1.69,2.56.26,5.71.39,9.45.39h15.79c4.21,0,7.7-.09,10.46-.27s4.96-.72,6.57-1.61c1.61-.89,2.75-2.37,3.43-4.45.68-2.08,1.02-5,1.02-8.76h7.53c0,4.81-.51,8.65-1.53,11.52-1.02,2.87-2.66,5.04-4.92,6.49-2.26,1.45-5.24,2.41-8.94,2.88s-8.24.71-13.62.71h-15.79c-5.88,0-10.71-.4-14.5-1.2-3.79-.8-6.75-2.27-8.88-4.41s-3.62-5.23-4.47-9.25c-.85-4.02-1.27-9.26-1.27-15.72Z"/></svg><span class="splash-bar"></span></div>
+      <p class="splash-status">Connecting to your server…</p>
+    </div>
     <div id="root" class="h-full"></div>
     <script>
       // The app's own crash screen can't show when its script never runs, such as when it fails to download.
       setTimeout(function () {
         var root = document.getElementById("root");
         if (!root || window.__ATAC_STARTED__) return;
+        var splash = document.getElementById("splash");
+        if (splash) splash.remove();
         root.innerHTML =
           '<div style="font:15px/1.5 system-ui,sans-serif;max-width:28rem;margin:20vh auto;padding:0 1.5rem;color:var(--color-fg,#555)">' +
           "<h1 style=\"font-size:1.1rem\">ATAC didn't load</h1>" +

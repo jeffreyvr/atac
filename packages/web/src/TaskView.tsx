@@ -15,7 +15,6 @@ import {
   GitPullRequest,
   Upload,
   Archive,
-  LoaderCircle,
   SendHorizontal,
   ShieldQuestion,
   Square,
@@ -55,6 +54,7 @@ import {
   useLightbox,
   type FeedFile,
   useAttachments,
+  Loader,
 } from "./components/index.ts";
 import { PreviewPanel } from "./PreviewPanel.tsx";
 import { TaskMenu } from "./TaskMenu.tsx";
@@ -604,7 +604,7 @@ function Feed({ task, events, loading, app }: { task: Task; events: TaskEvent[];
           <div className="mx-auto max-w-3xl space-y-4 px-4 py-6 sm:px-6">
             {loading && !items.length && (
               <div role="status" className="flex justify-center pt-8 text-subtle">
-                <LoaderCircle className="size-4 animate-spin" aria-label="Loading thread" />
+                <Loader className="size-4" label="Loading thread" />
               </div>
             )}
             {items.map((item, i) => (
@@ -619,7 +619,7 @@ function Feed({ task, events, loading, app }: { task: Task; events: TaskEvent[];
             ))}
             {task.status === "running" && !loading && (
               <div className="flex items-center gap-2 text-sm text-subtle">
-                <LoaderCircle className="size-4 animate-spin" /> Working
+                <Loader className="size-4" /> Working
               </div>
             )}
             {task.queued.map((q) => (

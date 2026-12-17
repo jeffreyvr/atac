@@ -1,5 +1,6 @@
-import type { LucideIcon } from "lucide-react";
-import type { ButtonHTMLAttributes } from "react";
+import type { ButtonHTMLAttributes, ComponentType } from "react";
+
+export type Icon = ComponentType<{ className?: string; strokeWidth?: number }>;
 
 export type ButtonVariant = "primary" | "secondary" | "outline" | "ghost" | "danger";
 export type ButtonSize = "sm" | "md";
@@ -20,7 +21,7 @@ const sizes: Record<ButtonSize, string> = {
 export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: ButtonVariant;
   size?: ButtonSize;
-  icon?: LucideIcon;
+  icon?: Icon;
 };
 
 export function Button({ variant = "secondary", size = "md", icon: Icon, className = "", children, ...props }: ButtonProps) {
@@ -42,7 +43,7 @@ export function IconButton({
   size = "md",
   className = "",
   ...props
-}: Omit<ButtonProps, "children" | "icon"> & { icon: LucideIcon; label: string }) {
+}: Omit<ButtonProps, "children" | "icon"> & { icon: Icon; label: string }) {
   return (
     <button
       {...props}

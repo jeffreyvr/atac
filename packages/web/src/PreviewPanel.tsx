@@ -1,8 +1,8 @@
 import type { Preview, Task } from "@atac/shared";
-import { Container, ExternalLink, KeyRound, LoaderCircle, Play, RotateCw, ScrollText, Sparkles, Square } from "lucide-react";
+import { Container, ExternalLink, KeyRound, Play, RotateCw, ScrollText, Sparkles, Square } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api.ts";
-import { Alert, Button, errorMessage, IconButton } from "./components/index.ts";
+import { Alert, Button, errorMessage, IconButton, Loader } from "./components/index.ts";
 import { PreviewSecrets } from "./PreviewSecrets.tsx";
 import { navigate } from "./router.ts";
 
@@ -123,7 +123,7 @@ export function PreviewPanel({ task, onTaskCreated }: { task: Task; onTaskCreate
               </>
             )}
             {starting && (
-              <Button variant="secondary" size="sm" icon={LoaderCircle} disabled className="[&>svg]:animate-spin">
+              <Button variant="secondary" size="sm" icon={Loader} disabled>
                 Starting
               </Button>
             )}

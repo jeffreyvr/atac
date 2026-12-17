@@ -67,7 +67,7 @@ The web app sends errors it catches to `POST /api/client-errors`, and the server
 
 ## Logo and icons
 
-The logo and icons come from `brand/icons.ts`, which draws the Peak (the wordmark's A without its crossbar) and writes `brand/logo.svg`, `brand/app-icon.svg`, `brand/touch-icon.svg` and `packages/web/public/icon.svg`, and inlines the icon in the desktop app's connect and loading screen, `packages/desktop/connect/index.html`. After changing it, run `bun brand/icons.ts`, then render the PNGs from `packages/desktop`: `bunx tauri icon ../../brand/app-icon.svg -o <dir>` and copy only the macOS sizes into `src-tauri/icons`, and `bunx tauri icon ../../brand/touch-icon.svg -o <dir> -p 180` for the web app's `apple-touch-icon.png`, which has square corners because iOS rounds them itself. `brand/` also has the ATAC wordmark.
+The logo and icons come from `brand/icons.ts`, which draws the Peak (the wordmark's A without its crossbar) and writes `brand/logo.svg`, `brand/app-icon.svg`, `brand/touch-icon.svg` and `packages/web/public/icon.svg`, and inlines the icon in the desktop app's connect and loading screen, `packages/desktop/connect/index.html`. It also writes the splash's drawn Peak, wordmark, and animation into that page and into `packages/web/index.html`, so edit the splash there, not in the pages. After changing it, run `bun brand/icons.ts`, then render the PNGs from `packages/desktop`: `bunx tauri icon ../../brand/app-icon.svg -o <dir>` and copy only the macOS sizes into `src-tauri/icons`, and `bunx tauri icon ../../brand/touch-icon.svg -o <dir> -p 180` for the web app's `apple-touch-icon.png`, which has square corners because iOS rounds them itself. `brand/` also has the ATAC wordmark.
 
 ## Build the desktop app
 

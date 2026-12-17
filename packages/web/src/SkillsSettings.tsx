@@ -2,7 +2,7 @@ import type { SkillSource } from "@atac/shared";
 import { ChevronRight, Plus, RefreshCw, Trash2, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { api } from "./api.ts";
-import { Alert, Button, errorMessage, IconButton, Input, Switch } from "./components/index.ts";
+import { Alert, Button, errorMessage, IconButton, Input, Switch, Loader } from "./components/index.ts";
 
 const when = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 
@@ -81,7 +81,7 @@ function Source({ source: s, busy, run }: { source: SkillSource; busy: string | 
           </span>
         </button>
         <Switch label={`All skills from ${s.label}`} checked={on > 0} disabled={busy !== null} onChange={(v) => void run(s.id, () => api.setSkillEnabled(s.id, v))} />
-        <IconButton icon={RefreshCw} label={`Update ${s.label}`} size="sm" disabled={busy !== null} className={busy === `update-${s.id}` ? "animate-spin" : ""} onClick={() => void run(`update-${s.id}`, () => api.updateSkillSource(s.id))} />
+        <IconButton icon={busy === `update-${s.id}` ? Loader : RefreshCw} label={`Update ${s.label}`} size="sm" disabled={busy !== null} onClick={() => void run(`update-${s.id}`, () => api.updateSkillSource(s.id))} />
         <IconButton icon={Trash2} label={`Remove ${s.label}`} size="sm" variant="danger" disabled={busy !== null} onClick={() => void run(s.id, () => api.removeSkillSource(s.id))} />
       </div>
 

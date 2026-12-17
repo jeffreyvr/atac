@@ -183,3 +183,14 @@ body {
 .safe-top {
   padding-top: env(safe-area-inset-top);
 }
+
+.peak-loader-run {
+  stroke-dasharray: 0.4 0.6;
+  animation: peak-climb 1.1s linear infinite;
+}
+@keyframes peak-climb {
+  to { stroke-dashoffset: -1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .peak-loader-run { animation-duration: 3s; }
+}
