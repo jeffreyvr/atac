@@ -1,4 +1,4 @@
-import type { AgentConfig, AgentInfo, AgentPreset, AuthState, DictationState, FolderListing, GitHubRepo, GitHubState, GitIdentity, McpToken, McpTokenAccess, Preview, ProjectSecret, SkillSource, Profile, Project, SetupCheck, Task, UpdateChannel, UpdateState } from "@atac/shared";
+import type { AgentConfig, AgentInfo, AgentPreset, AuthState, DictationState, FolderListing, GitHubRepo, GitHubState, GitIdentity, HistoryPage, McpToken, McpTokenAccess, Preview, ProjectSecret, SkillSource, Profile, Project, SetupCheck, Task, UpdateChannel, UpdateState } from "@atac/shared";
 
 export type Delegated = { delegated: true };
 
@@ -104,6 +104,7 @@ export const api = {
   projectSecrets: (projectId: string) => get<ProjectSecret[]>(`/api/projects/${projectId}/secrets`),
   setProjectSecret: (projectId: string, name: string, value: string) => post<ProjectSecret[]>(`/api/projects/${projectId}/secrets/${encodeURIComponent(name)}`, { value }),
   removeProjectSecret: (projectId: string, name: string) => del<ProjectSecret[]>(`/api/projects/${projectId}/secrets/${encodeURIComponent(name)}`),
+  history: (taskId: string, before: number) => get<HistoryPage>(`/api/tasks/${taskId}/history?before=${before}`),
   diff: (taskId: string) => get<string>(`/api/tasks/${taskId}/diff`),
   revert: (taskId: string, file: string) => post(`/api/tasks/${taskId}/revert`, { file }),
   merge: (taskId: string, push = false, keepOpen = false) => post<{ pushed: boolean } | Delegated>(`/api/tasks/${taskId}/merge`, { push, keepOpen }),

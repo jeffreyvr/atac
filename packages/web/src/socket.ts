@@ -2,7 +2,9 @@ import type { AgentInfo, ClientMessage, ServerMessage, Task, TaskEvent } from "@
 import { useEffect, useState } from "react";
 
 type TaskListener = (task: Task) => void;
-type EventListener = (events: TaskEvent[], history: boolean) => void;
+/** `page` replaces what the view had with the thread's newest page; `append` continues it. */
+export type FeedUpdate = { kind: "page"; events: TaskEvent[]; before: number | null } | { kind: "append"; events: TaskEvent[] };
+type EventListener = (update: FeedUpdate) => void;
 
 class Socket {
   private ws: WebSocket | null = null;
@@ -31,11 +33,17 @@ class Socket {
       else {
         const sub = this.subs.get(msg.taskId);
         if (!sub) return;
-        const history = msg.type === "history";
-        const events = (history ? msg.events : [msg.event]).filter((e) => e.seq > sub.last);
-        if (!history && !events.length) return;
-        sub.last = events.at(-1)?.seq ?? sub.last;
-        for (const l of sub.listeners) l(events, history);
+        let update: FeedUpdate;
+        if (msg.type === "history") {
+          update = { kind: "page", events: msg.events, before: msg.before };
+          sub.last = msg.events.at(-1)?.seq ?? sub.last;
+        } else {
+          const events = (msg.type === "catchup" ? msg.events : [msg.event]).filter((e) => e.seq > sub.last);
+          if (!events.length && msg.type === "event") return;
+          sub.last = events.at(-1)?.seq ?? sub.last;
+          update = { kind: "append", events };
+        }
+        for (const l of sub.listeners) l(update);
       }
     };
     ws.onclose = () => {

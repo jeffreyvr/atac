@@ -2,13 +2,14 @@ import type { TaskEvent } from "@atac/shared";
 
 type Block = { type: string; data?: string; mimeType?: string; resource?: { blob?: string; mimeType?: string | null; uri?: string }; _meta?: Record<string, unknown> };
 type Image = { data: string; mimeType: string };
+type ToolContent = { type: string; content?: Block };
 
 function blocks(event: TaskEvent): Block[] {
   if (event.type !== "update") return [];
   const u = event.update as { sessionUpdate: string; content?: unknown };
   if (u.sessionUpdate === "agent_message_chunk") return u.content ? [u.content as Block] : [];
   if (u.sessionUpdate === "tool_call" || u.sessionUpdate === "tool_call_update")
-    return ((u.content as { type: string; content?: Block }[] | null | undefined) ?? []).flatMap((c) => (c.type === "content" && c.content ? [c.content] : []));
+    return ((u.content as ToolContent[] | null | undefined) ?? []).flatMap((c) => (c.type === "content" && c.content ? [c.content] : []));
   return [];
 }
 
@@ -23,23 +24,40 @@ const stripped = (b: Block, href: string): Block =>
     ? { ...b, data: "", _meta: { ...b._meta, atacHref: href } }
     : { ...b, resource: { ...b.resource, blob: "" }, _meta: { ...b._meta, atacHref: href } };
 
-export function forClient(taskId: string, event: TaskEvent): TaskEvent {
+/** Session updates the web app draws. The rest (usage, slash-command lists, session titles) only cost bytes on the wire. */
+const shownUpdates = new Set(["agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan"]);
+
+/** A tool's text output, diffs and terminals stay on the server: the feed shows a tool's title, status and files only. */
+function fileBlock(b: Block): Block[] {
+  if (b.type === "image" || b.type === "resource_link") return [b];
+  if (b.type !== "resource" || !b.resource?.uri) return [];
+  // An embedded file shows as a link to its path; its text or bytes aren't drawn (images were already swapped for links).
+  return [{ ...b, resource: { uri: b.resource.uri, mimeType: b.resource.mimeType, blob: "" } }];
+}
+
+/**
+ * The event as the web app needs it, or null when the app doesn't draw it. Inline images become links to
+ * `/api/tasks/:id/events/:seq/images/:n`, and a tool call keeps only what its feed row shows; its raw input and
+ * output often run to megabytes over a long thread.
+ */
+export function forClient(taskId: string, event: TaskEvent): TaskEvent | null {
+  if (event.type === "permission") {
+    const { toolCallId, title, kind } = event.toolCall;
+    return { ...event, toolCall: { toolCallId, title, kind } };
+  }
   if (event.type !== "update") return event;
   const u = event.update as Record<string, unknown> & { sessionUpdate: string; content?: unknown };
-  const meta = u._meta as { claudeCode?: { toolResponse?: unknown } } | undefined;
-  const copies = "rawOutput" in u || meta?.claudeCode?.toolResponse !== undefined;
-  if (!copies && !blocks(event).some(image)) return event;
+  if (!shownUpdates.has(u.sessionUpdate)) return null;
   let n = 0;
   const swap = (b: Block) => (image(b) ? stripped(b, `/api/tasks/${taskId}/events/${event.seq}/images/${n++}`) : b);
-  const { rawOutput: _, ...rest } = u;
-  if (meta?.claudeCode?.toolResponse !== undefined) {
-    const { toolResponse: __, ...claudeCode } = meta.claudeCode;
-    rest._meta = { ...meta, claudeCode };
-  }
-  const update =
-    u.sessionUpdate === "agent_message_chunk"
-      ? { ...rest, content: u.content && swap(u.content as Block) }
-      : { ...rest, content: Array.isArray(u.content) ? u.content.map((c: { type: string; content?: Block }) => (c.type === "content" && c.content ? { ...c, content: swap(c.content) } : c)) : u.content };
+  if (u.sessionUpdate === "agent_message_chunk") return blocks(event).some(image) ? { ...event, update: { ...u, content: swap(u.content as Block) } as typeof event.update } : event;
+  if (u.sessionUpdate !== "tool_call" && u.sessionUpdate !== "tool_call_update") return event;
+  const content = Array.isArray(u.content)
+    ? (u.content as ToolContent[]).flatMap((c) => (c.type === "content" && c.content ? fileBlock(swap(c.content)) : [])).map((content) => ({ type: "content", content }))
+    : u.content;
+  const update: Record<string, unknown> = { sessionUpdate: u.sessionUpdate, toolCallId: u.toolCallId };
+  for (const key of ["title", "kind", "status"]) if (u[key] !== undefined) update[key] = u[key];
+  if (content !== undefined) update.content = content;
   return { ...event, update } as TaskEvent;
 }
 

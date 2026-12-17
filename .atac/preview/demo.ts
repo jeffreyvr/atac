@@ -55,6 +55,7 @@ const PROJECTS_OLDEST_FIRST: Record<string, string[]> = {
   "mobile-app": ["Add haptics to the tab bar", "Crash when opening settings offline"],
 };
 
+const projectIds: Record<string, string> = {};
 for (const [name, titles] of Object.entries(PROJECTS_OLDEST_FIRST)) {
   const dir = join(root, "projects", name);
   mkdirSync(dir, { recursive: true });
@@ -64,6 +65,7 @@ for (const [name, titles] of Object.entries(PROJECTS_OLDEST_FIRST)) {
   git(dir, ["commit", "-q", "-m", "Initial commit"]);
   git(dir, ["branch", "develop"]);
   const project = await api("/api/projects", { path: dir });
+  projectIds[name] = project.id;
   if (name === "mobile-app")
     await api("/api/tasks", {
       projectId: project.id,
@@ -76,6 +78,24 @@ for (const [name, titles] of Object.entries(PROJECTS_OLDEST_FIRST)) {
     await api("/api/tasks", { projectId: project.id, agentId: "demo", prompt: "", title, start: false });
     await Bun.sleep(DISTINCT_UPDATED_AT_MS);
   }
+}
+
+// A thread as long as the longest real ones (about 2,000 events, megabytes of tool output) to try history paging on.
+const LONG_TURNS = 40;
+const long = await api("/api/tasks", { projectId: projectIds.atac, agentId: "demo", prompt: "", title: "A long thread to scroll back through", start: false });
+const append = (data: unknown) => (app.tasks as unknown as { append(id: string, data: unknown): void }).append(long.id, data);
+const output = (turn: number, i: number) => `$ bun test packages/server (turn ${turn}, run ${i})\n` + "ok  some test that passed\n".repeat(800);
+for (let turn = 1; turn <= LONG_TURNS; turn++) {
+  append({ type: "prompt", text: `Turn ${turn}: keep going with the next part of the change.` });
+  for (const word of `Turn ${turn}. Looking at what's left, then running the tests again. `.split(/(?<= )/)) append({ type: "update", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: word } } });
+  for (let i = 1; i <= 12; i++) {
+    const toolCallId = `t${turn}-${i}`;
+    append({ type: "update", update: { sessionUpdate: "tool_call", toolCallId, title: `bun test packages/server # turn ${turn}, run ${i}`, kind: "execute", status: "pending", rawInput: { command: "bun test packages/server" } } });
+    const text = output(turn, i);
+    append({ type: "update", update: { sessionUpdate: "tool_call_update", toolCallId, status: "completed", rawOutput: text, content: [{ type: "content", content: { type: "text", text } }], _meta: { claudeCode: { toolResponse: { stdout: text } } } } });
+  }
+  for (const word of `Done with turn ${turn}: all tests pass.`.split(/(?<= )/)) append({ type: "update", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: word } } });
+  append({ type: "stop", stopReason: "end_turn" });
 }
 
 type Socket = { path: string; upstream?: WebSocket; queue: (string | ArrayBuffer | Uint8Array)[] };

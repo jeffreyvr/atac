@@ -206,6 +206,16 @@ export class TaskManager {
       .map((r) => ({ seq: r.seq, ts: r.ts, ...(JSON.parse(r.data) as TaskEventData) }));
   }
 
+  /** The task's events between `after` and `before`, newest first, parsed one row at a time so a caller can stop early. */
+  *eventsBackward(taskId: string, { after = 0, before = Number.MAX_SAFE_INTEGER }: { after?: number; before?: number } = {}): Generator<TaskEvent> {
+    const rows = this.db
+      .query<{ seq: number; ts: number; data: string }, [string, number, number]>(
+        "SELECT seq, ts, data FROM events WHERE task_id = ? AND seq > ? AND seq < ? ORDER BY seq DESC",
+      )
+      .iterate(taskId, after, before);
+    for (const r of rows) yield { seq: r.seq, ts: r.ts, ...(JSON.parse(r.data) as TaskEventData) };
+  }
+
   event(taskId: string, seq: number): TaskEvent | null {
     const r = this.db.query<{ seq: number; ts: number; data: string }, [string, number]>("SELECT seq, ts, data FROM events WHERE task_id = ? AND seq = ?").get(taskId, seq);
     return r ? { seq: r.seq, ts: r.ts, ...(JSON.parse(r.data) as TaskEventData) } : null;

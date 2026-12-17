@@ -1071,3 +1071,80 @@ test("projects take an uploaded icon, fetch origin, and delete with their thread
   expect(existsSync(open.worktree)).toBe(false);
   expect(existsSync(dir)).toBe(true);
 });
+
+test("opening a thread over the socket sends its newest page, and a reconnect catches up from its cursor", async () => {
+  const [project] = (await call("GET", "/api/projects")).body;
+  const task = (await call("POST", "/api/tasks", { projectId: project.id, agentId: "fake", prompt: "paged", start: false })).body;
+  for (const text of ["share ../one.md", "share ../two.md"]) {
+    const before = ((await call("GET", `/api/tasks/${task.id}/events`)).body as any[]).length;
+    await call("POST", `/api/tasks/${task.id}/prompt`, { text });
+    await until(async () => (((await call("GET", `/api/tasks/${task.id}/events`)).body as any[]).slice(before).some((e) => e.type === "stop") ? true : undefined));
+  }
+  const all = (await call("GET", `/api/tasks/${task.id}/events`)).body as any[];
+
+  const ws = new WebSocket(`ws://127.0.0.1:${app.server.port}/ws`, { headers: { cookie, origin: base } } as any);
+  const inbox: any[] = [];
+  ws.onmessage = (e) => inbox.push(JSON.parse(String(e.data)));
+  await new Promise((resolve) => (ws.onopen = resolve));
+  const next = (type: string) => until(async () => inbox.find((m) => m.type === type && (inbox.splice(inbox.indexOf(m), 1), true)));
+
+  ws.send(JSON.stringify({ type: "subscribe", taskId: task.id, after: 0 }));
+  const page = await next("history");
+  expect(page.before).toBeNull();
+  expect(page.events.map((e: any) => e.seq)).toEqual(all.filter((e) => e.update?.sessionUpdate !== "available_commands_update").map((e) => e.seq));
+
+  const cursor = all.findLast((e) => e.type === "prompt").seq;
+  ws.send(JSON.stringify({ type: "subscribe", taskId: task.id, after: cursor }));
+  const catchup = await next("catchup");
+  expect(catchup.events.map((e: any) => e.seq)).toEqual(page.events.filter((e: any) => e.seq > cursor).map((e: any) => e.seq));
+  ws.close();
+
+  const older = (await call("GET", `/api/tasks/${task.id}/history?before=${cursor}`)).body;
+  expect(older).toEqual({ events: page.events.filter((e: any) => e.seq < cursor), before: null });
+});
+
+test("a preview's WebSockets pass through the proxy, with the app's chosen subprotocol and without ATAC's cookies", async () => {
+  const seen: { cookie: string | null; forwardedHost: string | null }[] = [];
+  const echo = Bun.serve<undefined>({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req, server) {
+      seen.push({ cookie: req.headers.get("cookie"), forwardedHost: req.headers.get("x-forwarded-host") });
+      return server.upgrade(req, { data: undefined, headers: { "sec-websocket-protocol": "chat" } }) ? undefined : new Response("no", { status: 400 });
+    },
+    websocket: {
+      open: (ws) => void ws.send("hello from the app"),
+      message: (ws, m) => (String(m) === "bye" ? ws.close(4001, "done") : void ws.send(`echo ${m}`)),
+    },
+  });
+  const [project] = (await call("GET", "/api/projects")).body;
+  const task = (await call("POST", "/api/tasks", { projectId: project.id, agentId: "fake", prompt: "ws preview", start: false })).body;
+  // Stand in for a running Compose project: the proxy only needs the app's port and a signed-in preview cookie.
+  const previews = app.previews as any;
+  previews.states.set(task.id, { status: "running", url: null, error: null, hostPort: echo.port, proxyPort: null, setupDone: true, log: "" });
+  previews.tokens.set(task.id, "preview-token");
+  const host = `${task.id}.localhost:${app.server.port}`;
+
+  const ws = new WebSocket(`ws://127.0.0.1:${app.server.port}/socket?x=1`, {
+    headers: { host, cookie: `${cookie}; atac_preview_${task.id}=preview-token; theme=dark` },
+    protocols: ["chat", "other"],
+  } as any);
+  const inbox: string[] = [];
+  const closed = new Promise<CloseEvent>((resolve) => (ws.onclose = resolve));
+  ws.onmessage = (e) => inbox.push(String(e.data));
+  await new Promise((resolve) => (ws.onopen = resolve));
+  expect(ws.protocol).toBe("chat");
+  ws.send("ping");
+  await until(async () => (inbox.length >= 2 ? true : undefined));
+  expect(inbox).toEqual(["hello from the app", "echo ping"]);
+  expect(seen[0]).toEqual({ cookie: "theme=dark", forwardedHost: host });
+  ws.send("bye");
+  expect((await closed).code).toBe(4001);
+
+  const refused = new WebSocket(`ws://127.0.0.1:${app.server.port}/socket`, { headers: { host } } as any);
+  await new Promise((resolve) => ((refused.onerror = resolve), (refused.onclose = resolve)));
+  expect(refused.readyState).toBe(WebSocket.CLOSED);
+  expect(seen).toHaveLength(1);
+  previews.states.delete(task.id);
+  echo.stop(true);
+});

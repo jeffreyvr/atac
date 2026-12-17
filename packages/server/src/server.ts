@@ -10,12 +10,13 @@ import { Auth, AuthError, RateLimiter, SESSION_COOKIE } from "./auth.ts";
 import { openDb } from "./db.ts";
 import { Dictation } from "./dictation.ts";
 import { eventImage, forClient } from "./event-images.ts";
+import { historyPage } from "./history.ts";
 import { getProfile, updateProfile } from "./profile.ts";
 import { handleFiles } from "./files.ts";
 import { handleUpload, serveUpload } from "./uploads.ts";
 import { GitError } from "./git.ts";
 import { SETUP_LABEL, SETUP_PROMPT, SETUP_TITLE, watchPreviewSetup } from "./preview-setup.ts";
-import { PreviewError, PreviewManager } from "./previews.ts";
+import { PreviewError, PreviewManager, previewSocket, type PreviewWsData } from "./previews.ts";
 import { SecretStore, secretName, secretValue } from "./secrets.ts";
 import { McpTokens, RemoteMcp } from "./remote-mcp.ts";
 import { Push } from "./push.ts";
@@ -45,7 +46,7 @@ type AppWsData = { kind: "app"; unsubscribes: Map<string, () => void>; stopTask:
 const AGENT_SETUP = "agentsetup";
 
 type TerminalWsData = { kind: "terminal"; taskId: string; termId: string; cols: number; rows: number };
-type WsData = AppWsData | TerminalWsData;
+type WsData = AppWsData | TerminalWsData | PreviewWsData;
 
 const json = (data: unknown, status = 200) => Response.json(data, { status });
 const error = (message: string, status: number) => json({ error: message }, status);
@@ -423,6 +424,10 @@ export function startServer(opts: ServerOptions) {
       if (req.method === "GET") {
         if (!action) return json(tasks.getTask(id));
         if (action === "events") return json(tasks.events(id, Number(url.searchParams.get("after") ?? 0)));
+        if (action === "history") {
+          tasks.getTask(id);
+          return json(historyPage(tasks, id, { before: Number(url.searchParams.get("before")) || undefined }));
+        }
         if (action === "diff") return new Response(await tasks.diff(id), { headers: { "content-type": "text/plain; charset=utf-8" } });
       }
       if (req.method === "POST") {
@@ -504,7 +509,7 @@ export function startServer(opts: ServerOptions) {
     async fetch(req, server) {
       const url = new URL(req.url);
       const previewId = previews.matchHost(req.headers.get("host"));
-      if (previewId) return previews.proxy(req, previewId);
+      if (previewId) return previews.proxy(req, previewId, server);
       const path = url.pathname;
       const ip = server.requestIP(req)?.address ?? "unknown";
       try {
@@ -587,13 +592,17 @@ export function startServer(opts: ServerOptions) {
       }
     },
     websocket: {
+      // History pages are JSON that deflates to a fifth of its size; browsers negotiate this through Caddy and Tailscale.
+      perMessageDeflate: true,
       open(ws) {
+        if (ws.data.kind === "preview") return previewSocket.open(ws as ServerWebSocket<PreviewWsData>);
         if (ws.data.kind === "terminal") return terminals.attach(ws.data.taskId, ws.data.termId, ws, ws.data.cols, ws.data.rows);
         const data = ws.data;
         data.stopTask = tasks.subscribe({ onEvent() {}, onTask: (task) => send(ws, { type: "task", task }), onRemove: (taskId) => send(ws, { type: "task_removed", taskId }) });
         data.stopAgents = agents.subscribe(() => send(ws, { type: "agents", agents: agents.list() }));
       },
       message(ws, raw) {
+        if (ws.data.kind === "preview") return previewSocket.message(ws as ServerWebSocket<PreviewWsData>, raw);
         if (ws.data.kind === "terminal") {
           const t = ws.data;
           if (typeof raw !== "string") return terminals.input(t.taskId, t.termId, raw);
@@ -622,10 +631,16 @@ export function startServer(opts: ServerOptions) {
         }
         if (msg.type === "subscribe") {
           data.unsubscribes.get(msg.taskId)?.();
-          send(ws, { type: "history", taskId: msg.taskId, events: tasks.events(msg.taskId, msg.after).map((e) => forClient(msg.taskId, e)) });
           const taskId = msg.taskId;
+          // A reconnect catches up on what it missed, unless it missed more than a page: then it starts over from the newest page.
+          const missed = msg.after > 0 ? historyPage(tasks, taskId, { after: msg.after }) : null;
+          if (missed && missed.before === null) send(ws, { type: "catchup", taskId, events: missed.events }, true);
+          else send(ws, { type: "history", taskId, ...historyPage(tasks, taskId) }, true);
           const stop = tasks.subscribe({
-            onEvent: (id, event) => id === taskId && send(ws, { type: "event", taskId, event: forClient(taskId, event) }),
+            onEvent(id, event) {
+              const shown = id === taskId && forClient(taskId, event);
+              if (shown) send(ws, { type: "event", taskId, event: shown });
+            },
             onTask() {},
           });
           data.unsubscribes.set(taskId, stop);
@@ -634,7 +649,8 @@ export function startServer(opts: ServerOptions) {
           data.unsubscribes.delete(msg.taskId);
         }
       },
-      close(ws) {
+      close(ws, code, reason) {
+        if (ws.data.kind === "preview") return previewSocket.close(ws as ServerWebSocket<PreviewWsData>, code, reason);
         if (ws.data.kind === "terminal") return terminals.detach(ws.data.taskId, ws.data.termId, ws);
         ws.data.stopTask();
         ws.data.stopAgents();
@@ -664,8 +680,9 @@ export function startServer(opts: ServerOptions) {
   };
 }
 
-function send(ws: ServerWebSocket<WsData>, msg: ServerMessage) {
-  ws.send(JSON.stringify(msg));
+/** Compress only the bulky messages: deflating every streamed chunk costs more CPU than the bytes it saves. */
+function send(ws: ServerWebSocket<WsData>, msg: ServerMessage, compress = false) {
+  ws.send(JSON.stringify(msg), compress);
 }
 
 /** Behind Tailscale or a reverse proxy the request comes from localhost, but the browser's Origin keeps the name the user typed. */

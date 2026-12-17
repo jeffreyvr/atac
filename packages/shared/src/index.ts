@@ -76,11 +76,17 @@ export type TaskEventData =
   | { type: "error"; message: string }
   | { type: "status"; status: TaskStatus };
 
+/** Events oldest first. `before` is the cursor for the next older page, or null when there is nothing older. */
+export type HistoryPage = { events: TaskEvent[]; before: number | null };
+
 export type ClientMessage = { type: "subscribe"; taskId: string; after: number } | { type: "unsubscribe"; taskId: string };
 
 export type ServerMessage =
   | { type: "event"; taskId: string; event: TaskEvent }
-  | { type: "history"; taskId: string; events: TaskEvent[] }
+  /** The newest page of a thread, replacing what the client had. Older pages come from `GET /api/tasks/:id/history?before=`. */
+  | ({ type: "history"; taskId: string } & HistoryPage)
+  /** Every event after the `after` the client subscribed with, continuing what it had. */
+  | { type: "catchup"; taskId: string; events: TaskEvent[] }
   | { type: "task"; task: Task }
   | { type: "task_removed"; taskId: string }
   | { type: "agents"; agents: AgentInfo[] };

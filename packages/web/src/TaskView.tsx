@@ -1,5 +1,5 @@
 import type { ContentBlock, ToolCallContent } from "@agentclientprotocol/sdk";
-import type { PromptAttachment, Task, TaskEvent } from "@atac/shared";
+import type { HistoryPage, PromptAttachment, Task, TaskEvent } from "@atac/shared";
 import {
   AppWindow,
   ArrowLeft,
@@ -67,16 +67,23 @@ import { TerminalPanel } from "./TerminalPanel.tsx";
 import { socket } from "./socket.ts";
 
 export function TaskView({ task, tab, app }: { task: Task; tab: TaskTab; app: AppData }) {
-  const [events, setEvents] = useState<TaskEvent[]>([]);
+  // Opening a thread loads its newest page; older pages load as the feed scrolls up.
+  const [feed, setFeed] = useState<{ taskId: string } & HistoryPage>({ taskId: task.id, events: [], before: null });
   const [loading, setLoading] = useState(true);
   useEffect(() => {
-    setEvents([]);
+    setFeed({ taskId: task.id, events: [], before: null });
     setLoading(true);
-    return socket.subscribe(task.id, (batch, history) => {
-      if (history) setLoading(false);
-      if (batch.length) setEvents((prev) => [...prev, ...batch]);
+    return socket.subscribe(task.id, (update) => {
+      if (update.kind === "page") {
+        setLoading(false);
+        setFeed({ taskId: task.id, events: update.events, before: update.before });
+      } else if (update.events.length) setFeed((f) => ({ ...f, events: [...f.events, ...update.events] }));
     });
   }, [task.id]);
+  const events = feed.taskId === task.id ? feed.events : [];
+  // A page that arrives after the thread reloaded or the user switched tasks no longer joins up with the feed.
+  const prependOlder = (page: HistoryPage, from: number) =>
+    setFeed((f) => (f.taskId === task.id && f.before === from ? { ...f, events: [...page.events, ...f.events], before: page.before } : f));
 
   const [menuError, setMenuError] = useState("");
   const keys = useBindings();
@@ -130,7 +137,7 @@ export function TaskView({ task, tab, app }: { task: Task; tab: TaskTab; app: Ap
         </div>
       )}
       {tab === "feed" ? (
-        <Feed task={task} events={events} loading={loading} app={app} />
+        <Feed task={task} events={events} before={feed.taskId === task.id ? feed.before : null} onOlder={prependOlder} loading={loading} app={app} />
       ) : tab === "review" ? (
         <Review task={task} events={events} reload={app.reload} />
       ) : tab === "preview" ? (
@@ -458,7 +465,17 @@ function AtacPrompt({ label, text }: { label: string; text: string }) {
   );
 }
 
-function Feed({ task, events, loading, app }: { task: Task; events: TaskEvent[]; loading: boolean; app: AppData }) {
+type FeedProps = {
+  task: Task;
+  events: TaskEvent[];
+  /** Cursor for the page before `events`, or null when they start the thread. */
+  before: number | null;
+  onOlder(page: HistoryPage, from: number): void;
+  loading: boolean;
+  app: AppData;
+};
+
+function Feed({ task, events, before, onOlder, loading, app }: FeedProps) {
   const agent = app.agents.find((a) => a.id === task.agentId);
   const items = useMemo(() => toFeed(events, task.id), [events, task.id]);
   const working = task.status === "running" || task.status === "waiting";
@@ -483,15 +500,54 @@ function Feed({ task, events, loading, app }: { task: Task; events: TaskEvent[];
   const { onClick: openImage, lightbox } = useLightbox();
   const closed = task.status === "merged" || task.status === "discarded";
 
+  const lastSeq = events.at(-1)?.seq;
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: "end" });
-  }, [items.length, events.length, task.queued.length]);
+  }, [lastSeq, task.queued.length]);
+
+  const [older, setOlder] = useState<{ loading: boolean; error: string }>({ loading: false, error: "" });
+  const olderState = useRef({ before, busy: false, failed: false });
+  olderState.current.before = before;
+  /** Distance from the feed's bottom edge to the viewport's top, held while older events go in above. */
+  const anchor = useRef<number | null>(null);
+  async function loadOlder(auto = false) {
+    const from = olderState.current.before;
+    if (from === null || olderState.current.busy || (auto && olderState.current.failed)) return;
+    olderState.current.busy = true;
+    olderState.current.failed = false;
+    setOlder({ loading: true, error: "" });
+    try {
+      const page = await api.history(task.id, from);
+      const el = scroller.current;
+      if (el && page.events.length) anchor.current = el.scrollHeight - el.scrollTop;
+      onOlder(page, from);
+      setOlder({ loading: false, error: "" });
+    } catch (e) {
+      olderState.current.failed = true;
+      setOlder({ loading: false, error: errorMessage(e) });
+    } finally {
+      olderState.current.busy = false;
+    }
+  }
+  const loadOlderRef = useRef(loadOlder);
+  loadOlderRef.current = loadOlder;
+
+  // Keep what the user was reading in place when older events go in above it.
+  const firstSeq = events[0]?.seq;
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && anchor.current !== null) el.scrollTop = el.scrollHeight - anchor.current;
+    anchor.current = null;
+  }, [firstSeq]);
 
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
     let pinned = true;
-    const onScroll = () => (pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 120);
+    const onScroll = () => {
+      pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+      if (el.scrollTop < el.clientHeight) void loadOlderRef.current(true);
+    };
     const onLoad = (e: Event) => e.target instanceof HTMLImageElement && pinned && bottom.current?.scrollIntoView({ block: "end" });
     el.addEventListener("scroll", onScroll, { passive: true });
     el.addEventListener("load", onLoad, true);
@@ -605,6 +661,14 @@ function Feed({ task, events, loading, app }: { task: Task; events: TaskEvent[];
             {loading && !items.length && (
               <div role="status" className="flex justify-center pt-8 text-subtle">
                 <Loader className="size-4" label="Loading thread" />
+              </div>
+            )}
+            {before !== null && (
+              <div className="flex flex-col items-center gap-2">
+                <Button size="sm" variant="ghost" disabled={older.loading} onClick={() => void loadOlder()}>
+                  {older.loading ? <Loader className="size-4" label="Loading earlier messages" /> : "Load earlier messages"}
+                </Button>
+                <Alert>{older.error}</Alert>
               </div>
             )}
             {items.map((item, i) => (

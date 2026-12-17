@@ -1,5 +1,5 @@
 import type { Preview } from "@atac/shared";
-import type { Server } from "bun";
+import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SESSION_COOKIE } from "./auth.ts";
@@ -70,11 +70,65 @@ export function redact(text: string, secrets: Record<string, string>): string {
   return text;
 }
 
+/** A browser's WebSocket into a preview, joined to the socket the proxy opened to the app. */
+export type PreviewWsData = { kind: "preview"; upstream: WebSocket; early: (string | ArrayBuffer)[]; closed: boolean };
+
+/** What `proxy` needs from the server that received the request, to hand a WebSocket request over. */
+type Upgrader = { upgrade(req: Request, options: { data: PreviewWsData; headers?: Record<string, string> }): boolean };
+
+const UPSTREAM_CONNECT_MS = 10_000;
+/** Headers the proxy's own WebSocket handshake sets: forwarding the browser's would break it. */
+const HANDSHAKE_HEADERS = /^(host|connection|upgrade|content-length|sec-websocket-.*)$/i;
+/** Close codes a server may send; the rest (1005, 1006, 1015) only describe what happened on the other side. */
+const sendableCode = (code: number) => (code === 1000 || (code >= 3000 && code <= 4999) ? code : 1000);
+
+export const previewSocket = {
+  open(ws: ServerWebSocket<PreviewWsData>) {
+    const { upstream } = ws.data;
+    for (const m of ws.data.early) ws.send(m);
+    ws.data.early = [];
+    if (ws.data.closed) return ws.close();
+    upstream.onmessage = (e) => ws.send(e.data as string | ArrayBuffer);
+    upstream.onclose = (e) => ws.close(sendableCode(e.code), e.reason);
+  },
+  message(ws: ServerWebSocket<PreviewWsData>, message: string | Buffer) {
+    if (ws.data.upstream.readyState === WebSocket.OPEN) ws.data.upstream.send(message);
+  },
+  close(ws: ServerWebSocket<PreviewWsData>, code: number, reason: string) {
+    ws.data.upstream.close(sendableCode(code), reason);
+  },
+} satisfies WebSocketHandler<PreviewWsData>;
+
+/** Opens the app's end of a proxied WebSocket, so the browser's handshake can answer with the subprotocol the app chose. */
+function connectUpstream(url: string, headers: Headers, protocols: string[]): Promise<PreviewWsData | null> {
+  const forwarded: Record<string, string> = {};
+  headers.forEach((value, name) => !HANDSHAKE_HEADERS.test(name) && (forwarded[name] = value));
+  const options: Bun.WebSocketOptions = { headers: forwarded, protocols };
+  // The DOM typings' constructor shadows Bun's, which also takes headers.
+  const upstream = new WebSocket(url, options as unknown as string[]);
+  upstream.binaryType = "arraybuffer";
+  const data: PreviewWsData = { kind: "preview", upstream, early: [], closed: false };
+  // The app may speak first, before the browser's side is open.
+  upstream.onmessage = (e) => data.early.push(e.data as string | ArrayBuffer);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => (upstream.close(), resolve(null)), UPSTREAM_CONNECT_MS);
+    upstream.onopen = () => {
+      clearTimeout(timer);
+      upstream.onclose = () => (data.closed = true);
+      resolve(data);
+    };
+    upstream.onerror = () => {
+      clearTimeout(timer);
+      resolve(null);
+    };
+  });
+}
+
 export class PreviewManager {
   private states = new Map<string, State>();
   private tokens = new Map<string, string>();
   private codes = new Map<string, { taskId: string; expiresAt: number }>();
-  private listeners = new Map<string, Server<undefined>>();
+  private listeners = new Map<string, Server<PreviewWsData>>();
   private docker: Promise<string | null> | null = null;
   private hostPattern: RegExp;
 
@@ -229,11 +283,13 @@ export class PreviewManager {
   private listen(taskId: string, port: number): number {
     const existing = this.listeners.get(taskId);
     if (existing) return existing.port!;
-    let server: Server<undefined>;
+    const serve = (port: number) =>
+      Bun.serve<PreviewWsData>({ hostname: this.opts.host, port, fetch: (req, server) => this.proxy(req, taskId, server), websocket: previewSocket });
+    let server: Server<PreviewWsData>;
     try {
-      server = Bun.serve({ hostname: this.opts.host, port, fetch: (req) => this.proxy(req, taskId) });
+      server = serve(port);
     } catch {
-      server = Bun.serve({ hostname: this.opts.host, port: 0, fetch: (req) => this.proxy(req, taskId) });
+      server = serve(0);
     }
     this.listeners.set(taskId, server);
     return server.port!;
@@ -340,7 +396,7 @@ export class PreviewManager {
     return `${s.url}/__atac/login?code=${code}`;
   }
 
-  async proxy(req: Request, taskId: string): Promise<Response> {
+  async proxy(req: Request, taskId: string, server: Upgrader): Promise<Response> {
     const url = new URL(req.url);
     const cookieName = `atac_preview_${taskId}`;
 
@@ -376,6 +432,16 @@ export class PreviewManager {
     else headers.delete("cookie");
     headers.set("x-forwarded-proto", url.protocol.slice(0, -1));
     headers.set("x-forwarded-host", url.host);
+
+    if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
+      const protocols = (req.headers.get("sec-websocket-protocol") ?? "").split(",").map((p) => p.trim()).filter(Boolean);
+      const data = await connectUpstream(`ws://127.0.0.1:${s.hostPort}${url.pathname}${url.search}`, headers, protocols);
+      if (!data) return page(502, "The app isn't answering", "Check the preview logs in ATAC.");
+      const chosen = data.upstream.protocol;
+      if (server.upgrade(req, { data, headers: chosen ? { "sec-websocket-protocol": chosen } : undefined })) return undefined as unknown as Response;
+      data.upstream.close();
+      return page(400, "Upgrade failed", "The browser's WebSocket request was not valid.");
+    }
 
     let res: Response;
     try {
