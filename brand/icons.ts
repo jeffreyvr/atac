@@ -1,6 +1,6 @@
 // Generates ATAC's logo and icon SVGs from one definition of the Peak: the A from the wordmark
 // with its crossbar removed. Run `bun brand/icons.ts`, then render the PNGs (see the README).
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const root = join(import.meta.dir, "..");
@@ -44,6 +44,13 @@ const files: Record<string, string> = {
   // iOS rounds home screen icons itself, so the touch icon is a plain square.
   "brand/touch-icon.svg": icon(512, { x: 0, size: 512, radius: 0 }),
 };
+
+// The desktop app's connect and loading screen inlines the icon, since it loads before any server.
+const connect = "packages/desktop/connect/index.html";
+const connectHtml = readFileSync(join(root, connect), "utf8");
+const logoTag = /<svg class="logo"[^\n]*<\/svg>/;
+if (!logoTag.test(connectHtml)) throw new Error(`No <svg class="logo"> in ${connect}`);
+files[connect] = connectHtml.replace(logoTag, () => files["packages/web/public/icon.svg"].trim().replace("<svg ", '<svg class="logo" aria-hidden="true" '));
 
 for (const [path, svg] of Object.entries(files)) writeFileSync(join(root, path), svg);
 console.log(`Wrote ${Object.keys(files).join(", ")}`);
