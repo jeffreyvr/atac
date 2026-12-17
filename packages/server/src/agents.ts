@@ -41,16 +41,16 @@ type PresetDef = {
   npx?: string;
   bundled?: () => string[];
   install: string;
-  /** Shell line that installs the CLI when it is missing, then starts its sign-in. */
-  setup?: string;
+  installLine?: string;
+  loginLine?: string;
 };
 
 /**
- * Installs `pkg` unless `bin` is on PATH already, then runs `login`. Uses npm, or Bun where there is no Node,
- * such as the Mac app's bundled server; Bun's global bin is added to PATH for the sign-in.
+ * Uses npm, or Bun where there is no Node, such as the Mac app's bundled server; Bun's global bin is added to PATH for the sign-in. install.sh sets NPM_CONFIG_PREFIX to a folder
+ * ATAC's user owns, so this works without root even when Node came from the system.
  */
-const npmSetup = (bin: string, pkg: string, login: string) =>
-  `command -v ${bin} >/dev/null || if command -v npm >/dev/null; then npm install -g ${pkg}; elif command -v bun >/dev/null; then bun add -g ${pkg} && export PATH="$HOME/.bun/bin:$PATH"; else echo "Install Node.js to set up this agent"; false; fi && ${login}`;
+const npmInstallUnlessPresent = (bin: string, pkg: string) =>
+  `command -v ${bin} >/dev/null || if command -v npm >/dev/null; then npm install -g ${pkg}; elif command -v bun >/dev/null; then bun add -g ${pkg} && export PATH="$HOME/.bun/bin:$PATH"; else echo "Install Node.js to set up this agent"; false; fi`;
 
 /** Where installers put CLIs that the server's PATH may not include. */
 const extraBins = () => [join(homedir(), ".local/bin"), join(homedir(), ".bun/bin")].join(":");
@@ -62,7 +62,8 @@ const PRESETS: PresetDef[] = [
     description: "Anthropic's Claude, with your Claude plan or API key",
     bundled: claudeCommand,
     install: "Run `claude` once on this server to sign in, or set ANTHROPIC_API_KEY.",
-    setup: npmSetup("claude", "@anthropic-ai/claude-code", "claude"),
+    installLine: npmInstallUnlessPresent("claude", "@anthropic-ai/claude-code"),
+    loginLine: "claude",
   },
   {
     id: "codex",
@@ -71,7 +72,8 @@ const PRESETS: PresetDef[] = [
     bin: "codex-acp",
     npx: "@agentclientprotocol/codex-acp@2.15.0",
     install: "Run `codex login` once on this server, or set OPENAI_API_KEY.",
-    setup: npmSetup("codex", "@openai/codex", "codex login"),
+    installLine: npmInstallUnlessPresent("codex", "@openai/codex"),
+    loginLine: "codex login",
   },
   {
     id: "grok",
@@ -81,7 +83,8 @@ const PRESETS: PresetDef[] = [
     args: ["agent", "stdio"],
     npx: "@xai-official/grok@1.0.112",
     install: "Run `grok` once on this server to sign in.",
-    setup: npmSetup("grok", "@xai-official/grok@1.0.112", "grok"),
+    installLine: npmInstallUnlessPresent("grok", "@xai-official/grok@1.0.112"),
+    loginLine: "grok",
   },
   {
     id: "gemini",
@@ -91,7 +94,8 @@ const PRESETS: PresetDef[] = [
     args: ["--acp"],
     npx: "@google/gemini-cli@0.73.0",
     install: "Run `gemini` once on this server to sign in, or set GEMINI_API_KEY.",
-    setup: npmSetup("gemini", "@google/gemini-cli@0.73.0", "gemini"),
+    installLine: npmInstallUnlessPresent("gemini", "@google/gemini-cli@0.73.0"),
+    loginLine: "gemini",
   },
   {
     id: "copilot",
@@ -101,7 +105,8 @@ const PRESETS: PresetDef[] = [
     args: ["--acp"],
     npx: "@github/copilot@1.0.125",
     install: "Run `copilot` once on this server to sign in.",
-    setup: npmSetup("copilot", "@github/copilot@1.0.125", "copilot"),
+    installLine: npmInstallUnlessPresent("copilot", "@github/copilot@1.0.125"),
+    loginLine: "copilot",
   },
   {
     id: "opencode",
@@ -110,16 +115,8 @@ const PRESETS: PresetDef[] = [
     bin: "opencode",
     args: ["acp"],
     install: "Install it from opencode.ai, then run `opencode auth login`.",
-    setup: npmSetup("opencode", "opencode-ai", "opencode auth login"),
-  },
-  {
-    id: "cursor",
-    name: "Cursor",
-    description: "Cursor's coding agent, with your Cursor plan",
-    bin: "cursor-agent",
-    args: ["acp"],
-    install: "Install it from cursor.com/cli, then run `cursor-agent login`.",
-    setup: "command -v cursor-agent >/dev/null || curl -fsS https://cursor.com/install | bash && PATH=\"$HOME/.local/bin:$PATH\" cursor-agent login",
+    installLine: npmInstallUnlessPresent("opencode", "opencode-ai"),
+    loginLine: "opencode auth login",
   },
   {
     id: "qwen",
@@ -129,9 +126,18 @@ const PRESETS: PresetDef[] = [
     args: ["--acp", "--experimental-skills"],
     npx: "@qwen-code/qwen-code@0.30.0",
     install: "Run `qwen` once on this server to sign in.",
-    setup: npmSetup("qwen", "@qwen-code/qwen-code@0.30.0", "qwen"),
+    installLine: npmInstallUnlessPresent("qwen", "@qwen-code/qwen-code@0.30.0"),
+    loginLine: "qwen",
   },
 ];
+
+const setupLine = (def: PresetDef) => (def.installLine && def.loginLine ? `${def.installLine} && ${def.loginLine}` : null);
+
+export function presetInstallLine(id: string): string {
+  const def = PRESETS.find((p) => p.id === id);
+  if (!def) throw new UserError(`Unknown agent ${id}. Choose from: ${PRESETS.map((p) => p.id).join(", ")}`);
+  return def.installLine ?? "true";
+}
 
 function resolvePreset(def: PresetDef): { command: string[] | null; installed: boolean } {
   if (def.bundled) return { command: def.bundled(), installed: true };
@@ -177,7 +183,7 @@ export class AgentStore {
   }
 
   presets(): AgentPreset[] {
-    return PRESETS.map((def) => ({ id: def.id, name: def.name, description: def.description, install: def.install, setup: def.setup ?? null, ...resolvePreset(def) }));
+    return PRESETS.map((def) => ({ id: def.id, name: def.name, description: def.description, install: def.install, setup: setupLine(def), ...resolvePreset(def) }));
   }
 
   list(): AgentInfo[] {
@@ -199,8 +205,9 @@ export class AgentStore {
   /** The shell line that installs and signs in to this agent's CLI. */
   setupCommand(id: string): string {
     const def = PRESETS.find((p) => p.id === this.get(id).preset);
-    if (!def?.setup) throw new UserError("Set this agent up from a terminal on the server");
-    return def.setup;
+    const line = def && setupLine(def);
+    if (!line) throw new UserError("Set this agent up from a terminal on the server");
+    return line;
   }
 
   /** Tells clients to read the agents again, since a setup may have put a CLI on PATH. */

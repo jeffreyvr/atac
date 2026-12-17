@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { AgentStore, presetInstallLine } from "./agents.ts";
 import { Auth } from "./auth.ts";
 import { openState, startServer } from "./server.ts";
 import { VERSION } from "./updates.ts";
@@ -32,12 +33,15 @@ if (values.version) {
   process.exit(0);
 }
 
-if (values.help || !["serve", "pair"].includes(command)) {
+if (values.help || !["serve", "pair", "install-agents"].includes(command)) {
   console.log(`atac: Agent Terminal And Code
 
 Usage:
   atac [serve]   Start the server (default)
   atac pair      Print a one-time code that lets a new device add its passkey
+  atac install-agents <id...>
+                 Install agents' CLIs and add them to ATAC: claude, codex, grok, gemini, copilot,
+                 opencode, qwen. Sign in to them afterwards from Settings, Models
   atac update    Update to the newest version (installed with install.sh)
   atac --version Print the version
 
@@ -63,6 +67,35 @@ function printPairing(code: string) {
 if (command === "pair") {
   printPairing(new Auth(openState(dataDir)).createPairingCode());
   process.exit(0);
+}
+
+if (command === "install-agents") {
+  const ids = positionals.slice(1);
+  if (!ids.length) {
+    console.error("Name the agents to install, such as: atac install-agents claude codex");
+    process.exit(1);
+  }
+  const lines = ids.map((id) => {
+    try {
+      return presetInstallLine(id);
+    } catch (e) {
+      console.error(e instanceof Error ? e.message : String(e));
+      process.exit(1);
+    }
+  });
+  const store = new AgentStore(openState(dataDir), join(dataDir, "probe"));
+  let failed = 0;
+  for (const [i, id] of ids.entries()) {
+    console.log(`Installing ${id}`);
+    const { exitCode } = Bun.spawnSync(["bash", "-c", lines[i]!], { stdout: "inherit", stderr: "inherit" });
+    if (exitCode !== 0) {
+      console.error(`Couldn't install ${id}`);
+      failed++;
+      continue;
+    }
+    if (!store.list().some((a) => a.preset === id)) store.add({ preset: id });
+  }
+  process.exit(failed ? 1 : 0);
 }
 
 const webDir = process.env.ATAC_WEB_DIR ?? resolve(import.meta.dir, "../../web/dist");

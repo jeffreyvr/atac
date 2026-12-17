@@ -24,6 +24,19 @@
   </head>
   <body class="h-full">
     <div id="root" class="h-full"></div>
+    <script>
+      // The app's own crash screen can't show when its script never runs, such as when it fails to download.
+      setTimeout(function () {
+        var root = document.getElementById("root");
+        if (!root || window.__ATAC_STARTED__) return;
+        root.innerHTML =
+          '<div style="font:15px/1.5 system-ui,sans-serif;max-width:28rem;margin:20vh auto;padding:0 1.5rem;color:var(--color-fg,#555)">' +
+          "<h1 style=\"font-size:1.1rem\">ATAC didn't load</h1>" +
+          "<p>Check that this device can reach the server, then reload. If it happens again, please report it.</p>" +
+          '<p><button onclick="location.reload()">Reload</button> ' +
+          '<a href="https://github.com/jeffreyvr/atac/issues" target="_blank" rel="noopener">Report an issue</a></p></div>';
+      }, 20000);
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -63,6 +63,19 @@ test("the API refuses requests without a session and from other origins", async 
   expect(cross.status).toBe(403);
 });
 
+test("a device's crash lands in the server log", async () => {
+  const logged: string[] = [];
+  const original = console.error;
+  console.error = (...args: unknown[]) => void logged.push(args.join(" "));
+  try {
+    const crash = { message: "TypeError: x is undefined", stack: "at Thread (index.js:1:2)", details: "ATAC 0.2.1\nPage: /tasks/abc" };
+    expect((await call("POST", "/api/client-errors", crash)).status).toBe(200);
+  } finally {
+    console.error = original;
+  }
+  expect(logged.join("\n")).toContain("TypeError: x is undefined\nATAC 0.2.1\nPage: /tasks/abc\nat Thread (index.js:1:2)");
+});
+
 test("a one-time handoff code signs atac.localhost in to the same session", async () => {
   const local = `atac.localhost:${app.server.port}`;
   expect((await call("POST", "/api/auth/handoff")).status).toBe(200);

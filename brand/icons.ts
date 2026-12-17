@@ -1,5 +1,5 @@
 // Generates ATAC's logo and icon SVGs from one definition of the Peak: the A from the wordmark
-// with its crossbar removed. Run `bun brand/icons.ts`, then render the PNGs (see the README).
+// with its crossbar removed. Run `bun brand/icons.ts`, then render the PNGs (see docs/development.md).
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 

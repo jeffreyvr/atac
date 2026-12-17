@@ -1,6 +1,8 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
+import { watchCrashes } from "./crash.ts";
+import { CrashBoundary } from "./CrashScreen.tsx";
 import "./index.css";
 import { navigate } from "./router.ts";
 import "./theme.ts";
@@ -44,6 +46,9 @@ if ((window as { __ATAC_DESKTOP__?: boolean }).__ATAC_DESKTOP__)
     true,
   );
 
+(window as { __ATAC_STARTED__?: boolean }).__ATAC_STARTED__ = true;
+watchCrashes();
+
 void moveToAtacLocalhost().then((moved) => {
   if (moved) return;
   if ("serviceWorker" in navigator && isSecureContext) {
@@ -53,7 +58,9 @@ void moveToAtacLocalhost().then((moved) => {
   }
   createRoot(document.getElementById("root")!).render(
     <StrictMode>
-      <App />
+      <CrashBoundary>
+        <App />
+      </CrashBoundary>
     </StrictMode>,
   );
 });

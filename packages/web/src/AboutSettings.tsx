@@ -1,7 +1,8 @@
 import type { UpdateChannel } from "@atac/shared";
-import { Download, RefreshCw } from "lucide-react";
+import { Bug, Download, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { Alert, Button, errorMessage, Markdown, SegmentedControl } from "./components/index.ts";
+import { reportIssueUrl } from "./crash.ts";
 import { Row } from "./Settings.tsx";
 import { updateAction, useUpdate } from "./updates.ts";
 
@@ -54,6 +55,11 @@ export function AboutSettings() {
             />
           </Row>
         )}
+        <Row title="Report an issue" description="Found a bug or a crash? Open an issue on GitHub. ATAC fills in its version and your browser.">
+          <Button size="sm" variant="ghost" icon={Bug} onClick={() => window.open(reportIssueUrl(), "_blank", "noopener")}>
+            Report
+          </Button>
+        </Row>
       </div>
 
       {u.last?.result === "rolled-back" && (

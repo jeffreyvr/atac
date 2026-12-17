@@ -179,6 +179,11 @@ export function startServer(opts: ServerOptions) {
       if (req.method === "GET") return json(agents.list());
       if (req.method === "POST") return json(agents.add({ preset: body.preset, name: body.name, command: body.command }));
     }
+    if (path === "/api/client-errors" && req.method === "POST") {
+      const text = [body.message, body.details, body.stack, body.componentStack].filter((v) => typeof v === "string" && v).join("\n");
+      console.error(`A device hit an error:\n${text.slice(0, 8000)}`);
+      return json({ ok: true });
+    }
     if (path === "/api/agents/presets" && req.method === "GET") return json(agents.presets());
     if ((m = path.match(/^\/api\/agents\/([\w-]+)(?:\/(probe|setup|refresh))?$/))) {
       const [, id, action] = m as [string, string, string | undefined];

@@ -6,7 +6,7 @@ import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { UserError } from "./errors.ts";
 import { git } from "./git.ts";
 
-// ~/.claude/skills: Claude Code, Grok, Qwen Code, OpenCode, Copilot, Cursor. ~/.agents/skills: Codex, Gemini CLI, Qwen Code, OpenCode.
+// ~/.claude/skills: Claude Code, Grok, Qwen Code, OpenCode, Copilot. ~/.agents/skills: Codex, Gemini CLI, Qwen Code, OpenCode.
 export const SKILL_DIRS = [".claude/skills", ".agents/skills"];
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;

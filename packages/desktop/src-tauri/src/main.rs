@@ -144,13 +144,41 @@ fn build_menu(app: &AppHandle, config: &Config) -> tauri::Result<Menu<tauri::Wry
     server.append(&PredefinedMenuItem::separator(app)?)?;
     server.append(&MenuItem::with_id(app, "choose", "Connect to Another Server…", true, Some("CmdOrCtrl+Shift+O"))?)?;
     menu.append(&server)?;
+    let existing_help = menu.items()?.into_iter().filter_map(|item| item.as_submenu().cloned()).find(|s| s.text().is_ok_and(|t| t == "Help"));
+    let help = match existing_help {
+        Some(help) => help,
+        None => {
+            let help = Submenu::new(app, "Help", true)?;
+            menu.append(&help)?;
+            help
+        }
+    };
+    help.append(&MenuItem::with_id(app, REPORT_ISSUE, "Report an Issue…", true, None::<&str>)?)?;
     Ok(menu)
+}
+
+const REPORT_ISSUE: &str = "report-issue";
+
+fn report_issue(app: &AppHandle) {
+    let info = app.package_info();
+    let body = format!(
+        "**What happened, and what were you doing?**\n\n\n\n**Details**\n\n```\nATAC {} desktop app\n{} {}\n```\n",
+        info.version,
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
+    if let Ok(url) = Url::parse_with_params("https://github.com/jeffreyvr/atac/issues/new", &[("body", body)]) {
+        let _ = app.opener().open_url(url.as_str(), None::<&str>);
+    }
 }
 
 fn on_menu(app: &AppHandle, event: MenuEvent) {
     let id = event.id().as_ref();
     if id == updates::CHECK_FOR_UPDATES {
         return updates::check_from_menu(app);
+    }
+    if id == REPORT_ISSUE {
+        return report_issue(app);
     }
     let screen = if id == LOCAL {
         Screen::Local
