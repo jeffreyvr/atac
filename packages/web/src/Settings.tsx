@@ -1,70 +1,97 @@
-import { Bell, Bot, Cable, CircleArrowUp, GitBranch, ImageUp, Keyboard, LogOut, Mic, Monitor, Moon, Palette, Sparkles, Sun, Trash2, UserRound, X, type LucideIcon } from "lucide-react";
+import { Bell, Bot, Cable, ChevronLeft, ChevronRight, CircleArrowUp, FolderGit2, GitBranch, ImageUp, Keyboard, LogOut, Mic, Monitor, Moon, Palette, Sparkles, Sun, Trash2, UserRound, X, type LucideIcon } from "lucide-react";
 import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { api } from "./api.ts";
 import type { AppData } from "./App.tsx";
-import { Alert, Avatar, Button, Dialog, errorMessage, IconButton, Input, SegmentedControl, StepSlider, Switch } from "./components/index.ts";
+import { Alert, Avatar, Button, Dialog, errorMessage, IconButton, Input, SegmentedControl, StepSlider } from "./components/index.ts";
 import { AboutSettings } from "./AboutSettings.tsx";
 import { ConnectionsSettings } from "./ConnectionsSettings.tsx";
 import { DictationSettings } from "./DictationSettings.tsx";
 import { GitHubSettings } from "./GitHubSettings.tsx";
+import { squareImage } from "./image.ts";
 import { KeybindingsSettings } from "./KeybindingsSettings.tsx";
 import { ModelsSettings } from "./ModelsSettings.tsx";
+import { ProjectsSettings } from "./ProjectsSettings.tsx";
 import { SkillsSettings } from "./SkillsSettings.tsx";
 import { NotificationsSettings } from "./NotificationsSettings.tsx";
 import { useUpdate } from "./updates.ts";
 import { palettes, TEXT_SIZES, useTheme, type Mode } from "./theme.ts";
 
-export type SettingsSection = "models" | "skills" | "git" | "dictation" | "notifications" | "connections" | "appearance" | "keybindings" | "personalisation" | "about";
+export type SettingsSection =
+  | "models"
+  | "skills"
+  | "connections"
+  | "projects"
+  | "git"
+  | "appearance"
+  | "notifications"
+  | "keybindings"
+  | "profile"
+  | "dictation"
+  | "about";
 
-const sections: { id: SettingsSection; label: string; icon: LucideIcon; description: string }[] = [
+type Section = { id: SettingsSection; label: string; icon: LucideIcon; description?: string; render(app: AppData): ReactNode };
+
+const likelyNoKeyboard = matchMedia("(hover: none) and (pointer: coarse)").matches;
+
+const groups: { label: string; sections: Section[] }[] = [
   {
-    id: "models",
-    label: "Models",
-    icon: Bot,
-    description: "Agents run on this server with your own subscriptions. Pick a default model and reasoning level for each; every task can change them.",
+    label: "Agents",
+    sections: [
+      { id: "models", label: "Models", icon: Bot, description: "Agents run on this server with your own subscriptions. Each thread can change its model.", render: (app) => <ModelsSettings app={app} /> },
+      { id: "skills", label: "Skills", icon: Sparkles, description: "Skills from GitHub that every agent can use. New threads pick them up.", render: () => <SkillsSettings /> },
+      {
+        id: "connections",
+        label: "Connections",
+        icon: Cable,
+        description: "Let assistants elsewhere, such as Claude or Grok, start and follow threads over MCP. Merging stays with you.",
+        render: () => <ConnectionsSettings />,
+      },
+    ],
   },
   {
-    id: "skills",
-    label: "Skills",
-    icon: Sparkles,
-    description:
-      "Add skills from GitHub, such as a Claude Code plugin, and every agent can use them. ATAC links each one into ~/.claude/skills and ~/.agents/skills, where Claude Code, Codex, Gemini and the others look. New tasks pick them up.",
-  },
-  { id: "git", label: "Git & GitHub", icon: GitBranch, description: "Who ATAC's commits are by, and the GitHub account it clones and pushes with." },
-  {
-    id: "dictation",
-    label: "Dictation",
-    icon: Mic,
-    description: "The mic button in the message box turns speech into text. Hold it while you talk, or tap to start and tap again to stop.",
+    label: "Code",
+    sections: [
+      { id: "projects", label: "Projects", icon: FolderGit2, description: "Deleting a project keeps its folder on disk.", render: (app) => <ProjectsSettings app={app} /> },
+      { id: "git", label: "Git & GitHub", icon: GitBranch, render: () => <GitHubSettings /> },
+    ],
   },
   {
-    id: "notifications",
-    label: "Notifications",
-    icon: Bell,
-    description: "Hear from ATAC while it's closed, such as on your phone. Turn them on for each device you want them on.",
+    label: "This device",
+    sections: [
+      { id: "appearance", label: "Appearance", icon: Palette, render: () => <AppearanceSettings /> },
+      { id: "notifications", label: "Notifications", icon: Bell, render: () => <NotificationsSettings /> },
+      ...(likelyNoKeyboard ? [] : [{ id: "keybindings", label: "Keybindings", icon: Keyboard, description: "Click a shortcut, then press the new keys.", render: () => <KeybindingsSettings /> } satisfies Section]),
+    ],
   },
   {
-    id: "connections",
-    label: "Connections",
-    icon: Cable,
-    description: "Assistants elsewhere, such as Grok or Claude, can start threads, follow them, and send follow-ups through ATAC's MCP server. Merging stays with you.",
+    label: "General",
+    sections: [
+      { id: "profile", label: "Profile", icon: UserRound, render: (app) => <ProfileSettings app={app} /> },
+      { id: "dictation", label: "Dictation", icon: Mic, description: "Hold the mic button while you talk, or tap to start and tap again to stop.", render: () => <DictationSettings /> },
+      { id: "about", label: "About & updates", icon: CircleArrowUp, render: () => <AboutSettings /> },
+    ],
   },
-  { id: "appearance", label: "Appearance", icon: Palette, description: "How ATAC looks on this device." },
-  { id: "keybindings", label: "Keybindings", icon: Keyboard, description: "Shortcuts on this device. Click one and press the keys you want." },
-  { id: "personalisation", label: "Personalisation", icon: UserRound, description: "Your name and picture, shown in the sidebar on every device." },
-  { id: "about", label: "About & updates", icon: CircleArrowUp, description: "ATAC checks for a new version once a day." },
 ];
+const sections = groups.flatMap((g) => g.sections);
 
-let open: SettingsSection | null = null;
+type Open = SettingsSection | "sectionList" | null;
+let open: Open = null;
 const listeners = new Set<() => void>();
-export function openSettings(section: SettingsSection | null) {
+export function openSettings(section: Open) {
   open = section;
   listeners.forEach((l) => l());
 }
-const useOpenSection = () =>
+const useOpen = () =>
   useSyncExternalStore(
     (l) => (listeners.add(l), () => listeners.delete(l)),
     () => open,
+  );
+
+const wide = matchMedia("(min-width: 640px)");
+const useWide = () =>
+  useSyncExternalStore(
+    (l) => (wide.addEventListener("change", l), () => wide.removeEventListener("change", l)),
+    () => wide.matches,
   );
 
 export function ProfileButton({ app, withName }: { app: AppData; withName?: boolean }) {
@@ -72,7 +99,7 @@ export function ProfileButton({ app, withName }: { app: AppData; withName?: bool
   const available = !!update?.available && update.install !== "checkout";
   return (
     <button
-      onClick={() => openSettings(available ? "about" : "models")}
+      onClick={() => openSettings(available ? "about" : "sectionList")}
       aria-label="Settings"
       title="Settings"
       className={`flex min-w-0 items-center gap-2 rounded-md text-sm text-muted transition-colors outline-none hover:text-fg focus-visible:ring-[3px] focus-visible:ring-accent/25 ${withName ? "h-8 px-1.5 hover:bg-hover" : ""}`}
@@ -87,55 +114,97 @@ export function ProfileButton({ app, withName }: { app: AppData; withName?: bool
 }
 
 export function SettingsDialog({ app }: { app: AppData }) {
-  const current = useOpenSection();
+  const current = useOpen();
+  const isWide = useWide();
   if (!current) return null;
-  const section = sections.find((s) => s.id === current)!;
   const close = () => openSettings(null);
+  const section = sections.find((s) => s.id === current) ?? (isWide ? sections[0]! : null);
+
   return (
     <Dialog label="Settings" onClose={close} className="sm:h-[min(720px,calc(100vh-3rem))] sm:max-w-4xl">
-      <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
-        <nav className="flex shrink-0 flex-col border-border bg-surface sm:w-52 sm:border-r">
-          <div className="flex h-14 items-center gap-2 px-4 sm:h-auto sm:pt-4 sm:pb-3">
-            <h2 className="mr-auto text-sm font-semibold">Settings</h2>
-            <IconButton icon={X} label="Close" size="sm" onClick={close} className="sm:hidden" />
-          </div>
-          <div className="flex gap-1 overflow-x-auto px-3 pb-2 [scrollbar-width:none] sm:flex-1 sm:flex-col sm:overflow-visible sm:px-2">
-            {sections.map((s) => (
-              <NavItem key={s.id} icon={s.icon} active={s.id === current} onClick={() => openSettings(s.id)}>
-                {s.label}
+      <div className="flex min-h-0 flex-1">
+        {isWide && (
+          <nav className="flex w-52 shrink-0 flex-col border-r border-border bg-surface">
+            <h2 className="px-4 pt-4 pb-1 text-sm font-semibold">Settings</h2>
+            <div className="flex-1 space-y-3 overflow-y-auto px-2 pb-2">
+              {groups.map((g) => (
+                <div key={g.label}>
+                  <div className="px-2 pt-2 pb-1 text-xs font-medium text-subtle">{g.label}</div>
+                  {g.sections.map((s) => (
+                    <NavItem key={s.id} icon={s.icon} active={s.id === section?.id} onClick={() => openSettings(s.id)}>
+                      {s.label}
+                    </NavItem>
+                  ))}
+                </div>
+              ))}
+            </div>
+            <div className="border-t border-border p-2">
+              <NavItem icon={LogOut} onClick={app.signOut}>
+                Sign out
               </NavItem>
-            ))}
+            </div>
+          </nav>
+        )}
+        {section ? (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <header className="flex h-14 shrink-0 items-center gap-1 border-b border-border px-2 sm:px-6">
+              {!isWide && <IconButton icon={ChevronLeft} label="All settings" onClick={() => openSettings("sectionList")} />}
+              <h3 className="mr-auto truncate text-sm font-semibold">{section.label}</h3>
+              <IconButton icon={X} label="Close" size="sm" onClick={close} className="sm:-mr-2" />
+            </header>
+            <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+              {section.description && <p className="mb-6 text-sm text-muted">{section.description}</p>}
+              {section.render(app)}
+            </div>
           </div>
-          <div className="hidden border-t border-border p-2 sm:block">
-            <NavItem icon={LogOut} onClick={app.signOut}>
-              Sign out
-            </NavItem>
-          </div>
-        </nav>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <header className="hidden h-14 shrink-0 items-center border-b border-border px-6 sm:flex">
-            <h3 className="mr-auto text-sm font-semibold">{section.label}</h3>
-            <IconButton icon={X} label="Close" size="sm" onClick={close} className="-mr-2" />
-          </header>
-          <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-6">
-            <p className="mb-6 text-sm text-muted">{section.description}</p>
-            {current === "models" && <ModelsSettings app={app} />}
-            {current === "skills" && <SkillsSettings />}
-            {current === "git" && <GitHubSettings />}
-            {current === "dictation" && <DictationSettings />}
-            {current === "notifications" && <NotificationsSettings />}
-            {current === "connections" && <ConnectionsSettings />}
-            {current === "appearance" && <AppearanceSettings />}
-            {current === "keybindings" && <KeybindingsSettings />}
-            {current === "personalisation" && <PersonalisationSettings app={app} />}
-            {current === "about" && <AboutSettings />}
-            <button onClick={app.signOut} className="mt-10 flex items-center gap-2 text-sm text-muted hover:text-fg sm:hidden">
-              <LogOut className="size-4" /> Sign out
-            </button>
-          </div>
-        </div>
+        ) : (
+          <SettingsHome app={app} onClose={close} />
+        )}
       </div>
     </Dialog>
+  );
+}
+
+function SettingsHome({ app, onClose }: { app: AppData; onClose(): void }) {
+  const update = useUpdate();
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <header className="flex h-14 shrink-0 items-center px-4">
+        <h2 className="mr-auto text-base font-semibold">Settings</h2>
+        <IconButton icon={X} label="Close" onClick={onClose} className="-mr-2" />
+      </header>
+      <div className="flex-1 space-y-6 overflow-y-auto px-4 pb-6">
+        <button onClick={() => openSettings("profile")} className="flex w-full items-center gap-3 rounded-xl border border-border bg-elevated p-3 text-left transition-colors active:bg-hover">
+          <Avatar profile={app.profile} size="lg" />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-medium">{app.profile.name || "Add your name"}</span>
+            <span className="block text-xs text-muted">Name and picture</span>
+          </span>
+          <ChevronRight className="size-4 shrink-0 text-subtle" />
+        </button>
+        {groups.map((g) => {
+          const items = g.sections.filter((s) => s.id !== "profile");
+          return (
+            <section key={g.label} className="space-y-1.5">
+              <h3 className="px-1 text-xs font-medium text-subtle">{g.label}</h3>
+              <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-elevated">
+                {items.map(({ id, label, icon: Icon }) => (
+                  <button key={id} onClick={() => openSettings(id)} className="flex h-12 w-full items-center gap-3 px-3 text-left text-sm transition-colors active:bg-hover">
+                    <Icon className="size-[18px] shrink-0 text-muted" />
+                    <span className="flex-1">{label}</span>
+                    {id === "about" && update?.available && update.install !== "checkout" && <span aria-label="Update available" className="size-2 rounded-full bg-accent" />}
+                    <ChevronRight className="size-4 shrink-0 text-subtle" />
+                  </button>
+                ))}
+              </div>
+            </section>
+          );
+        })}
+        <button onClick={app.signOut} className="flex h-12 w-full items-center gap-3 rounded-xl border border-border bg-elevated px-3 text-sm text-danger active:bg-hover">
+          <LogOut className="size-[18px]" /> Sign out
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -144,7 +213,7 @@ function NavItem({ icon: Icon, active, onClick, children }: { icon: LucideIcon; 
     <button
       onClick={onClick}
       aria-current={active ? "page" : undefined}
-      className={`flex h-8 shrink-0 items-center gap-2 rounded-md px-2 text-sm whitespace-nowrap transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-accent/25 ${
+      className={`flex h-8 w-full shrink-0 items-center gap-2 rounded-md px-2 text-sm whitespace-nowrap transition-colors outline-none focus-visible:ring-[3px] focus-visible:ring-accent/25 ${
         active ? "bg-hover font-medium text-fg" : "text-muted hover:bg-hover hover:text-fg"
       }`}
     >
@@ -154,14 +223,14 @@ function NavItem({ icon: Icon, active, onClick, children }: { icon: LucideIcon; 
   );
 }
 
-export function Row({ title, description, children }: { title: string; description?: ReactNode; children: ReactNode }) {
+export function Row({ title, description, stackOnPhone, children }: { title: string; description?: ReactNode; stackOnPhone?: boolean; children: ReactNode }) {
   return (
-    <div className="flex flex-col gap-3 py-4 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-      <div className="min-w-0">
+    <div className={`flex gap-3 py-4 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between sm:gap-6 ${stackOnPhone ? "flex-col" : "items-center justify-between gap-4"}`}>
+      <div className="min-w-0 flex-1">
         <div className="text-sm font-medium">{title}</div>
         {description && <div className="mt-0.5 text-sm text-muted">{description}</div>}
       </div>
-      <div className="shrink-0">{children}</div>
+      <div className={`min-w-0 ${stackOnPhone ? "sm:max-w-[60%] sm:shrink-0" : "shrink-0"}`}>{children}</div>
     </div>
   );
 }
@@ -170,7 +239,7 @@ function AppearanceSettings() {
   const [theme, setTheme] = useTheme();
   return (
     <div className="divide-y divide-border">
-      <Row title="Theme" description="Light, dark, or follow this device.">
+      <Row title="Theme" description="Light, dark, or follow this device." stackOnPhone>
         <SegmentedControl<Mode>
           value={theme.mode}
           onChange={(mode) => setTheme({ ...theme, mode })}
@@ -182,8 +251,8 @@ function AppearanceSettings() {
           className="w-full sm:w-72"
         />
       </Row>
-      <Row title="Palette" description="The neutrals and accent color.">
-        <div role="radiogroup" className="flex gap-2">
+      <Row title="Palette" description="The neutrals and accent color." stackOnPhone>
+        <div role="radiogroup" className="flex flex-wrap gap-2">
           {palettes.map((p) => (
             <button
               key={p.id}
@@ -203,7 +272,7 @@ function AppearanceSettings() {
           ))}
         </div>
       </Row>
-      <Row title="Text size" description="Scales the whole interface. It also follows your system's text size.">
+      <Row title="Text size" description="Scales the whole interface, on top of your system's text size." stackOnPhone>
         <StepSlider
           label="Text size"
           value={theme.textSize}
@@ -214,24 +283,11 @@ function AppearanceSettings() {
           className="w-full sm:w-56"
         />
       </Row>
-      <Row title="Font smoothing" description="Thinner, crisper text on macOS. Turn it off for the system's default rendering.">
-        <Switch checked={theme.smooth} onChange={(smooth) => setTheme({ ...theme, smooth })} label="Font smoothing" />
-      </Row>
     </div>
   );
 }
 
-async function squareImage(file: File): Promise<string> {
-  const bitmap = await createImageBitmap(file);
-  const side = Math.min(bitmap.width, bitmap.height);
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 128;
-  canvas.getContext("2d")!.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, 128, 128);
-  bitmap.close();
-  return canvas.toDataURL("image/webp", 0.85);
-}
-
-function PersonalisationSettings({ app }: { app: AppData }) {
+function ProfileSettings({ app }: { app: AppData }) {
   const [name, setName] = useState(app.profile.name);
   const [error, setError] = useState("");
   const picker = useRef<HTMLInputElement>(null);
@@ -247,7 +303,7 @@ function PersonalisationSettings({ app }: { app: AppData }) {
 
   return (
     <div className="divide-y divide-border">
-      <Row title="Name" description="Your initials show when there is no picture.">
+      <Row title="Name" description="Shown in the sidebar on every device." stackOnPhone>
         <Input
           value={name}
           maxLength={60}
@@ -259,7 +315,7 @@ function PersonalisationSettings({ app }: { app: AppData }) {
           onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
         />
       </Row>
-      <Row title="Picture" description="Cropped to a square.">
+      <Row title="Picture" description="Your initials show when there is none.">
         <div className="flex items-center gap-3">
           <Avatar profile={{ ...app.profile, name: name.trim() }} size="lg" />
           <input

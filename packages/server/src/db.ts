@@ -98,5 +98,8 @@ export function openDb(file: string): Database {
   if (!taskColumns.includes("archived_at")) db.exec("ALTER TABLE tasks ADD COLUMN archived_at INTEGER");
   if (!taskColumns.includes("config")) db.exec("ALTER TABLE tasks ADD COLUMN config TEXT NOT NULL DEFAULT '{}'");
   if (!taskColumns.includes("queue")) db.exec("ALTER TABLE tasks ADD COLUMN queue TEXT NOT NULL DEFAULT '[]'");
+  const projectColumns = db.query<{ name: string }, []>("PRAGMA table_info(projects)").all().map((c) => c.name);
+  if (!projectColumns.includes("icon")) db.exec("ALTER TABLE projects ADD COLUMN icon TEXT");
+  if (!projectColumns.includes("icon_updated_at")) db.exec("ALTER TABLE projects ADD COLUMN icon_updated_at INTEGER");
   return db;
 }

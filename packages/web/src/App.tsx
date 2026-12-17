@@ -12,6 +12,7 @@ import { actionFor, formatCombo, isMac, TAB_FOR_ACTION, useBindings } from "./ke
 import { SearchDialog } from "./Search.tsx";
 import { openSettings, ProfileButton, SettingsDialog } from "./Settings.tsx";
 import { socket, useConnected } from "./socket.ts";
+import { DeleteArchivedButton, ProjectMenu } from "./ProjectMenu.tsx";
 import { TaskMenu } from "./TaskMenu.tsx";
 import { TaskView } from "./TaskView.tsx";
 import { setTopColor } from "./theme.ts";
@@ -58,7 +59,7 @@ export function App() {
       const action = actionFor(e);
       if (action === "search") setSearching(true);
       else if (action === "sidebar") toggleSidebar();
-      else if (action === "settings") openSettings("models");
+      else if (action === "settings") openSettings("sectionList");
       else if (action && action in TAB_FOR_ACTION) {
         const id = location.pathname.match(/^\/t\/(\w+)/)?.[1];
         if (!id) return;
@@ -181,8 +182,10 @@ export function App() {
               project={project}
               tasks={tasks}
               activeId={openTask?.id}
+              allTasks={data.tasks}
               closed={collapsedProjects.ids.includes(project.id)}
               onToggle={() => collapsedProjects.toggle(project.id)}
+              onChanged={reload}
               onError={setMenuError}
             />
           ))}
@@ -196,7 +199,14 @@ export function App() {
                 <span className="flex-1 text-left">Archived ({archived.length})</span>
                 <ChevronRight className={`size-3.5 transition-transform ${showArchived ? "rotate-90" : ""}`} />
               </button>
-              {showArchived && archived.map((t) => <TaskRow key={t.id} task={t} active={openTask?.id === t.id} onError={setMenuError} muted />)}
+              {showArchived && (
+                <>
+                  {archived.map((t) => (
+                    <TaskRow key={t.id} task={t} active={openTask?.id === t.id} onError={setMenuError} muted />
+                  ))}
+                  <DeleteArchivedButton archived={archived} onError={setMenuError} className="h-8 w-full px-2.5" />
+                </>
+              )}
             </div>
           )}
         </nav>
@@ -355,16 +365,20 @@ function visibleThreads(tasks: Task[], activeId: string | undefined, closed: boo
 function ProjectGroup({
   project,
   tasks,
+  allTasks,
   activeId,
   closed,
   onToggle,
+  onChanged,
   onError,
 }: {
   project: Project;
   tasks: Task[];
+  allTasks: Task[];
   activeId?: string;
   closed: boolean;
   onToggle(): void;
+  onChanged(): Promise<void>;
   onError(message: string): void;
 }) {
   const [showAll, setShowAll] = useState(false);
@@ -372,17 +386,16 @@ function ProjectGroup({
   const hidden = tasks.length - SHOWN_THREADS;
   return (
     <div className="pt-3 first:pt-0">
-      <button
-        onClick={onToggle}
-        aria-expanded={!closed}
-        className="group/project flex h-8 w-full items-center gap-2.5 rounded-md px-2 text-left transition-colors hover:bg-hover"
-      >
-        <ProjectIcon project={project} size="md" />
-        <span className="min-w-0 flex-1 truncate text-sm text-fg">{project.name}</span>
-        <ChevronRight
-          className={`size-3.5 shrink-0 text-subtle opacity-0 transition group-hover/project:opacity-100 group-focus-visible/project:opacity-100 ${closed ? "" : "rotate-90"}`}
-        />
-      </button>
+      <div className="group/project flex h-8 items-center rounded-md pr-1 transition-colors hover:bg-hover">
+        <button onClick={onToggle} aria-expanded={!closed} className="flex h-full min-w-0 flex-1 items-center gap-2.5 pl-2 text-left">
+          <ProjectIcon project={project} size="md" />
+          <span className="min-w-0 truncate text-sm text-fg">{project.name}</span>
+          <ChevronRight
+            className={`size-3.5 shrink-0 text-subtle opacity-0 transition group-hover/project:opacity-100 group-focus-visible/project:opacity-100 ${closed ? "" : "rotate-90"}`}
+          />
+        </button>
+        <ProjectMenu project={project} tasks={allTasks} revealOnHover onChanged={onChanged} onError={onError} />
+      </div>
       {shown.map((t) => (
         <TaskRow key={t.id} task={t} active={activeId === t.id} onError={onError} />
       ))}

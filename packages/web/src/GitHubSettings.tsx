@@ -53,7 +53,7 @@ export function GitHubSettings() {
   return (
     <div className="space-y-8">
       <div className="divide-y divide-border">
-        <Row title="GitHub" description={state?.connected ? githubDetail(state) : "To clone your repositories, push branches, and open pull requests."}>
+        <Row title="GitHub" description={state?.connected ? githubDetail(state) : "To clone your repositories, push branches, and open pull requests."} stackOnPhone>
           {state?.connected ? (
             state.source === "atac" && (
               <div className="flex flex-wrap justify-end gap-2">
@@ -79,12 +79,11 @@ export function GitHubSettings() {
         {state?.connected && (
           <Row
             title="Organizations"
+            stackOnPhone
             description={
               <>
-                {state.orgs === null ? "GitHub didn't say which organizations this connection can use." : state.orgs.length ? state.orgs.join(", ") : "None yet: only your own repositories."}{" "}
-                {state.oauthAppAccessUrl
-                  ? "To add one, grant it on GitHub. If the organization restricts apps, GitHub asks its owners to approve; it shows here once they do."
-                  : "This sign-in comes from the gh CLI on this server. Change its organizations on GitHub under Settings, Applications, or connect ATAC's own sign-in instead."}
+                {state.orgs === null ? "GitHub didn't say which organizations this connection can use." : state.orgs.length ? state.orgs.join(", ") : "Only your own repositories."}{" "}
+                {state.oauthAppAccessUrl ? "Grant more on GitHub; some need an owner to approve." : "Change them on GitHub, as this sign-in comes from the gh CLI."}
               </>
             }
           >
@@ -99,7 +98,7 @@ export function GitHubSettings() {
         {state?.connected && (
           <Row
             title="Let agents use GitHub"
-            description="Gives agents your GitHub token as GH_TOKEN, so gh and git push work in tasks: reading CI logs, issues, and review comments. They can then do anything your account can on GitHub. Takes effect when a task's agent next starts."
+            description="Gives agents your token as GH_TOKEN, so gh and git push work in threads. They can then do anything your account can on GitHub."
           >
             <Switch checked={state.shareWithAgents} onChange={(on) => run(() => api.shareGitHubWithAgents(on))} label="Let agents use GitHub" />
           </Row>

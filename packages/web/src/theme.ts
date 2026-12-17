@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 
 export type Mode = "system" | "light" | "dark";
 export type Palette = "graphite" | "slate" | "sand";
-export type Theme = { mode: Mode; palette: Palette; smooth: boolean; textSize: number };
+export type Theme = { mode: Mode; palette: Palette; textSize: number };
 
 export const TEXT_SIZES = [0.875, 1, 1.0625, 1.125, 1.25];
 const DEFAULT_TEXT_SIZE = 1;
@@ -25,11 +25,10 @@ function read(): Theme {
     return {
       mode: t.mode === "light" || t.mode === "dark" ? t.mode : "system",
       palette: palettes.some((p) => p.id === t.palette) ? t.palette! : "graphite",
-      smooth: t.smooth !== false,
       textSize: Number.isInteger(t.textSize) && t.textSize! >= 0 && t.textSize! < TEXT_SIZES.length ? t.textSize! : DEFAULT_TEXT_SIZE,
     };
   } catch {
-    return { mode: "system", palette: "graphite", smooth: true, textSize: DEFAULT_TEXT_SIZE };
+    return { mode: "system", palette: "graphite", textSize: DEFAULT_TEXT_SIZE };
   }
 }
 
@@ -40,7 +39,6 @@ function apply() {
   const root = document.documentElement;
   root.dataset.mode = current.mode === "system" ? (systemDark.matches ? "dark" : "light") : current.mode;
   root.dataset.palette = current.palette;
-  root.dataset.smooth = String(current.smooth);
   root.style.fontSize = `${TEXT_SIZES[current.textSize]! * 100}%`;
   document.querySelector('meta[name="theme-color"]')?.setAttribute("content", getComputedStyle(root).getPropertyValue(topColor).trim());
 }

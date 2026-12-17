@@ -52,7 +52,7 @@ export function ConnectionsSettings() {
   return (
     <div className="space-y-8">
       <div className="divide-y divide-border">
-        <Row title="Server address" description="Give this to the assistant as a remote MCP server, with one token per assistant.">
+        <Row title="Server address" description="Give this to the assistant as a remote MCP server, with one token per assistant." stackOnPhone>
           <div className="flex items-center gap-1">
             <span className="truncate text-sm">{url}</span>
             <CopyButton text={url} label="Copy address" />

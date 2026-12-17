@@ -43,7 +43,7 @@ export function AboutSettings() {
           </div>
         </Row>
         {u.install !== "desktop" && (
-          <Row title="Channel" description="Stable gets tested releases. Main gets every change as soon as it's pushed.">
+          <Row title="Channel" description="Stable gets tested releases. Main gets every change as soon as it's pushed." stackOnPhone>
             <SegmentedControl<UpdateChannel>
               value={u.channel}
               onChange={(c) => void act(c)}

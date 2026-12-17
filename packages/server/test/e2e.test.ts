@@ -1035,3 +1035,39 @@ test("agents get the GitHub token for gh and git, over https and ssh, unless tur
   await call("POST", "/api/github/agents", { on: true });
   gh.ghToken = async () => null;
 });
+
+test("projects take an uploaded icon, fetch origin, and delete with their threads; archived threads delete in one go", async () => {
+  const upstream = join(root, "upstream");
+  await Bun.$`mkdir -p ${upstream}`;
+  await git(upstream, ["init", "-q", "-b", "main"]);
+  await git(upstream, ["commit", "-q", "--allow-empty", "-m", "init"]);
+  const dir = join(root, "fetched");
+  await git(root, ["clone", "-q", upstream, dir]);
+  const project = (await call("POST", "/api/projects", { path: dir })).body;
+  expect(project.iconUploaded).toBe(false);
+
+  const png = `data:image/png;base64,${Buffer.from("not really a png").toString("base64")}`;
+  const iconed = (await call("POST", `/api/projects/${project.id}/icon`, { icon: png })).body;
+  expect(iconed.iconUploaded).toBe(true);
+  const res = await fetch(base + iconed.icon, { headers: { cookie } });
+  expect(res.headers.get("content-type")).toBe("image/png");
+  expect(await res.text()).toBe("not really a png");
+  expect((await call("POST", `/api/projects/${project.id}/icon`, { icon: "data:image/svg+xml;base64,PHN2Zz4=" })).status).toBe(400);
+  expect((await call("POST", `/api/projects/${project.id}/icon`, { icon: null })).body).toMatchObject({ icon: null, iconUploaded: false });
+
+  await git(upstream, ["commit", "-q", "--allow-empty", "-m", "new upstream work"]);
+  expect((await call("POST", `/api/projects/${project.id}/fetch`)).body).toEqual({ ok: true });
+  expect((await git(dir, ["rev-parse", "origin/main"])).trim()).toBe((await git(upstream, ["rev-parse", "main"])).trim());
+
+  const open = (await call("POST", "/api/tasks", { projectId: project.id, agentId: "fake", prompt: "x", start: false })).body;
+  const archived = (await call("POST", "/api/tasks", { projectId: project.id, agentId: "fake", prompt: "y", start: false })).body;
+  await call("POST", `/api/tasks/${archived.id}/archive`, { archived: true });
+  expect((await call("DELETE", "/api/tasks/archived")).body).toEqual({ removed: 1 });
+  expect((await call("GET", `/api/tasks/${archived.id}`)).status).toBe(400);
+  expect(existsSync(archived.worktree)).toBe(false);
+
+  expect((await call("DELETE", `/api/projects/${project.id}`)).body).toEqual({ ok: true });
+  expect((await call("GET", "/api/projects")).body.some((p: any) => p.id === project.id)).toBe(false);
+  expect(existsSync(open.worktree)).toBe(false);
+  expect(existsSync(dir)).toBe(true);
+});

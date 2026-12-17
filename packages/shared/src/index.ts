@@ -12,6 +12,7 @@ export type Project = {
   path: string;
   createdAt: number;
   icon: string | null;
+  iconUploaded: boolean;
 };
 
 export type TaskStatus = "running" | "waiting" | "idle" | "error" | "merged" | "discarded";

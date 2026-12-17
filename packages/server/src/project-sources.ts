@@ -98,6 +98,19 @@ export class ProjectSources {
     return this.tasks.addProject({ path: dir });
   }
 
+  async fetch(projectId: string): Promise<{ ok: true }> {
+    const { path } = this.tasks.project(projectId);
+    const url = await gitOps.originUrl(path);
+    if (!url) throw new UserError("The project has no origin remote to fetch from");
+    try {
+      await gitOps.git(path, [...(await this.github.gitAuthArgs(url)), "fetch", "-q", "--prune", "origin"]);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      throw new UserError(`Fetching failed: ${message.split("\n").at(-1)}`);
+    }
+    return { ok: true };
+  }
+
   private target(name: unknown): string {
     const n = typeof name === "string" ? name.trim() : "";
     if (!NAME.test(n)) throw new UserError("Use letters, numbers, dots, dashes, and underscores for the name");

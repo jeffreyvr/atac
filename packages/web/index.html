@@ -16,7 +16,6 @@
         var m = t.mode === "light" || t.mode === "dark" ? t.mode : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
         document.documentElement.dataset.mode = m;
         document.documentElement.dataset.palette = ["graphite", "slate", "sand"].indexOf(t.palette) >= 0 ? t.palette : "graphite";
-        document.documentElement.dataset.smooth = String(t.smooth !== false);
         var s = [0.875, 1, 1.0625, 1.125, 1.25][t.textSize];
         if (s) document.documentElement.style.fontSize = s * 100 + "%";
       } catch (e) {}

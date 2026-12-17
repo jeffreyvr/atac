@@ -324,22 +324,31 @@ export function startServer(opts: ServerOptions) {
       }
     }
     if ((m = path.match(/^\/api\/projects\/(\w+)\/branches$/)) && req.method === "GET") return json(await tasks.branches(m[1]!));
-    if ((m = path.match(/^\/api\/projects\/(\w+)\/icon$/)) && req.method === "GET") {
-      const file = tasks.projectIconFile(m[1]!);
-      if (!file) return error("No icon", 404);
-      return new Response(Bun.file(file), {
-        headers: {
-          // Project files are untrusted: an SVG opened directly must not run scripts on this origin.
-          "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:",
-          "x-content-type-options": "nosniff",
-          "cache-control": "private, max-age=86400",
-        },
-      });
+    if ((m = path.match(/^\/api\/projects\/(\w+)\/icon$/))) {
+      if (req.method === "POST") return json(tasks.setProjectIcon(m[1]!, body.icon ?? null));
+      if (req.method === "GET") {
+        const icon = tasks.projectIcon(m[1]!);
+        if (!icon) return error("No icon", 404);
+        return new Response("file" in icon ? Bun.file(icon.file) : new Blob([new Uint8Array(icon.bytes)]), {
+          headers: {
+            ...("type" in icon ? { "content-type": icon.type } : {}),
+            // Project files are untrusted: an SVG opened directly must not run scripts on this origin.
+            "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+            "x-content-type-options": "nosniff",
+            "cache-control": "private, max-age=86400",
+          },
+        });
+      }
+    }
+    if ((m = path.match(/^\/api\/projects\/(\w+)\/fetch$/)) && req.method === "POST") {
+      server.timeout(req, 120);
+      return json(await sources.fetch(m[1]!));
     }
     if ((m = path.match(/^\/api\/projects\/(\w+)$/)) && req.method === "DELETE") {
-      tasks.removeProject(m[1]!);
+      await tasks.forgetProject(m[1]!);
       return json({ ok: true });
     }
+    if (path === "/api/tasks/archived" && req.method === "DELETE") return json({ removed: await tasks.removeArchived() });
 
     if (path === "/api/tasks") {
       if (req.method === "GET") return json(tasks.listTasks(url.searchParams.get("projectId") ?? undefined));

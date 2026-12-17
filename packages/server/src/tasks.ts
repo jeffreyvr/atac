@@ -114,11 +114,12 @@ export class TaskManager {
 
   listProjects(): Project[] {
     return this.db
-      .query<{ id: string; name: string; path: string; created_at: number }, []>("SELECT * FROM projects ORDER BY name")
+      .query<{ id: string; name: string; path: string; created_at: number; icon: string | null; icon_updated_at: number | null }, []>("SELECT * FROM projects ORDER BY name")
       .all()
       .map((r) => {
-        const icon = findProjectIcon(r.path);
-        return { id: r.id, name: r.name, path: r.path, createdAt: r.created_at, icon: icon ? `/api/projects/${r.id}/icon?v=${icon.mtime}` : null };
+        const found = r.icon ? null : findProjectIcon(r.path);
+        const version = r.icon ? `c${r.icon_updated_at}` : found?.mtime;
+        return { id: r.id, name: r.name, path: r.path, createdAt: r.created_at, icon: version ? `/api/projects/${r.id}/icon?v=${version}` : null, iconUploaded: !!r.icon };
       });
   }
 
@@ -126,8 +127,20 @@ export class TaskManager {
     return gitOps.listStartableBranches(this.project(id).path);
   }
 
-  projectIconFile(id: string): string | null {
-    return findProjectIcon(this.project(id).path)?.file ?? null;
+  projectIcon(id: string): { type: string; bytes: Buffer } | { file: string } | null {
+    const project = this.project(id);
+    const row = this.db.query<{ icon: string | null }, [string]>("SELECT icon FROM projects WHERE id = ?").get(id);
+    const custom = row?.icon ? parseIcon(row.icon) : null;
+    if (custom) return custom;
+    const file = findProjectIcon(project.path)?.file;
+    return file ? { file } : null;
+  }
+
+  setProjectIcon(id: string, icon: unknown): Project {
+    this.project(id);
+    if (icon !== null && (typeof icon !== "string" || !parseIcon(icon))) throw new UserError("Use a PNG, JPEG, or WebP image under 256 KB");
+    this.db.run("UPDATE projects SET icon = ?, icon_updated_at = ? WHERE id = ?", [icon, icon ? Date.now() : null, id]);
+    return this.project(id);
   }
 
   async addProject(input: { path: string; name?: string; initGit?: boolean }): Promise<Project> {
@@ -146,10 +159,16 @@ export class TaskManager {
     return this.project(id);
   }
 
-  removeProject(id: string) {
-    const tasks = this.db.query<TaskRow, [string]>("SELECT * FROM tasks WHERE project_id = ? AND status NOT IN ('merged', 'discarded')").all(id);
-    if (tasks.length) throw new UserError("Merge or discard the project's open tasks first");
+  async forgetProject(id: string) {
+    this.project(id);
+    for (const { id: taskId } of this.db.query<{ id: string }, [string]>("SELECT id FROM tasks WHERE project_id = ?").all(id)) await this.remove(taskId);
     this.db.run("DELETE FROM projects WHERE id = ?", [id]);
+  }
+
+  async removeArchived(): Promise<number> {
+    const ids = this.db.query<{ id: string }, []>("SELECT id FROM tasks WHERE archived_at IS NOT NULL").all();
+    for (const { id } of ids) await this.remove(id);
+    return ids.length;
   }
 
   project(id: string): Project {
@@ -593,4 +612,14 @@ export class TaskManager {
     const task = this.getTask(taskId);
     for (const l of this.listeners) l.onTask(task);
   }
+}
+
+const ICON = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/]+=*)$/;
+const MAX_ICON_BYTES = 256 * 1024;
+
+function parseIcon(dataUrl: string): { type: string; bytes: Buffer } | null {
+  const m = dataUrl.match(ICON);
+  if (!m) return null;
+  const bytes = Buffer.from(m[2]!, "base64");
+  return bytes.length > 0 && bytes.length <= MAX_ICON_BYTES ? { type: m[1]!, bytes } : null;
 }

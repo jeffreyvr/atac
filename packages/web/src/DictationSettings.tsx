@@ -53,11 +53,11 @@ export function DictationSettings() {
 
   return (
     <div className="space-y-8">
-      <section>
-        <Alert tone={state.active ? "success" : "info"}>
-          {state.active ? `Dictation uses ${ACTIVE[state.active]}.` : "Not set up yet. Download a speech model below, or pick a provider with an API key."}
-        </Alert>
-      </section>
+      {state.active ? (
+        <p className="-mt-3 text-sm text-muted">Now using {ACTIVE[state.active]}.</p>
+      ) : (
+        <Alert tone="info">Not set up yet. Download a speech model below, or pick a provider with an API key.</Alert>
+      )}
 
       <section className="space-y-3">
         <h2 className="px-1 text-xs font-medium text-subtle">Engine</h2>
