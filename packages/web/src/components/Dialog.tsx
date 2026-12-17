@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 
 const openDialogs: object[] = [];
 
-export function Dialog({ label, onClose, children, className = "" }: { label: string; onClose(): void; children: ReactNode; className?: string }) {
+export function Dialog({ label, onClose, children, className = "", sheet = false }: { label: string; onClose(): void; children: ReactNode; className?: string; sheet?: boolean }) {
   const [previous] = useState(() => document.activeElement as HTMLElement | null);
   const [self] = useState(() => ({}));
   useEffect(() => {
@@ -23,13 +23,14 @@ export function Dialog({ label, onClose, children, className = "" }: { label: st
   }, [onClose, self]);
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 sm:p-6" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className={`fixed inset-0 z-50 flex justify-center bg-black/50 sm:items-center sm:p-6 ${sheet ? "items-end" : "items-center"}`} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div
         role="dialog"
         aria-modal="true"
         aria-label={label}
-        // Full screen on a phone, so it keeps clear of the status bar and the home indicator.
-        className={`flex h-full max-h-full w-full flex-col overflow-hidden bg-bg pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-lg sm:rounded-xl sm:border sm:border-border sm:pt-0 sm:pb-0 ${className}`}
+        className={`flex w-full flex-col overflow-hidden bg-bg shadow-lg sm:rounded-xl sm:border sm:border-border sm:pt-0 sm:pb-0 ${
+          sheet ? "max-h-[85%] rounded-t-xl border-t border-border pb-[max(0.75rem,env(safe-area-inset-bottom))]" : "h-full max-h-full pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+        } ${className}`}
       >
         {children}
       </div>

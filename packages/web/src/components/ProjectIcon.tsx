@@ -17,6 +17,7 @@ export function hue(name: string): number {
 }
 
 const sizes = { sm: "size-4 rounded text-[8px]", md: "size-5 rounded-md text-[9px]", lg: "size-8 rounded-lg text-xs" };
+const insets = { sm: "p-px", md: "p-0.5", lg: "p-1" };
 
 export function tint(name: string) {
   const color = `oklch(0.65 0.1 ${hue(name)})`;
@@ -28,9 +29,13 @@ export function tint(name: string) {
 
 export function ProjectIcon({ project, size = "md" }: { project: Pick<Project, "name" | "icon">; size?: keyof typeof sizes }) {
   const [broken, setBroken] = useState(false);
-  const box = `inline-flex shrink-0 items-center justify-center overflow-hidden ${sizes[size]}`;
+  const box = `inline-flex shrink-0 items-center justify-center overflow-hidden border border-border ${sizes[size]}`;
   if (project.icon && !broken)
-    return <img src={project.icon} alt="" className={`${box} object-contain`} onError={() => setBroken(true)} />;
+    return (
+      <span aria-hidden className={`${box} ${insets[size]}`}>
+        <img src={project.icon} alt="" className="size-full object-contain" onError={() => setBroken(true)} />
+      </span>
+    );
   return (
     <span aria-hidden className={`${box} font-semibold tracking-tight`} style={tint(project.name)}>
       {initials(project.name)}

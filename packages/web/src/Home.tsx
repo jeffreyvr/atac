@@ -1,5 +1,5 @@
 import type { AgentConfig, SetupCheck, Task } from "@atac/shared";
-import { Bot, ChevronRight, Circle, CircleCheck, GitBranch, Search } from "lucide-react";
+import { Bot, ChevronDown, ChevronRight, Circle, CircleCheck, Clock, GitBranch, Search, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { AddProject, AddProjectDialog } from "./AddProject.tsx";
 import { api } from "./api.ts";
@@ -9,12 +9,15 @@ import {
   Alert,
   COMPOSER_OPTIONS,
   Composer,
+  Dialog,
   errorMessage,
   FileDrop,
   IconButton,
+  MiddleTruncate,
   ProjectIcon,
   Select,
-  StatusBadge,
+  SignalIcon,
+  taskSignal,
   useAttachments,
 } from "./components/index.ts";
 import { navigate } from "./router.ts";
@@ -64,6 +67,7 @@ export function Home({ app }: { app: AppData }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [adding, setAdding] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const branches = useBaseBranchChoice(projectId || app.projects[0]?.id || "");
 
   async function start() {
@@ -111,6 +115,31 @@ export function Home({ app }: { app: AppData }) {
     </span>
   );
 
+  const pickers = (
+    <>
+      <Select
+        leading={selectedProject && <ProjectIcon project={selectedProject} size="sm" />}
+        aria-label="Project"
+        value={selectedProject?.id ?? ""}
+        onChange={(e) => (e.target.value === ADD_PROJECT ? setAdding(true) : setProjectId(e.target.value))}
+        options={[...app.projects.map((p) => ({ value: p.id, label: p.name })), { value: ADD_PROJECT, label: "Add project…" }]}
+      />
+      {branches.options.length > 0 && (
+        <Select icon={GitBranch} aria-label="Branch" value={branches.value} onChange={(e) => branches.choose(e.target.value)} options={branches.options} />
+      )}
+      <Select
+        icon={Bot}
+        aria-label="Agent"
+        value={selectedAgent?.id ?? ""}
+        onChange={(e) => {
+          setAgentId(e.target.value);
+          setConfig({});
+        }}
+        options={app.agents.map((a) => ({ value: a.id, label: a.name }))}
+      />
+    </>
+  );
+
   return (
     <FileDrop label="Drop to attach" disabled={busy || app.projects.length === 0} onFiles={attachments.add} className="flex min-h-0 flex-1 flex-col">
       <div className="flex flex-1 flex-col overflow-y-auto border-border bg-bg lg:mt-2 lg:mr-2 lg:rounded-t-lg lg:border-x lg:border-t lg:group-data-[collapsed]/main:ml-2">
@@ -127,27 +156,8 @@ export function Home({ app }: { app: AppData }) {
               </>
             ) : (
               <>
-                <div className="flex min-w-0 flex-wrap items-center gap-0.5">
-                  <Select
-                    leading={selectedProject && <ProjectIcon project={selectedProject} size="sm" />}
-                    aria-label="Project"
-                    value={selectedProject?.id ?? ""}
-                    onChange={(e) => (e.target.value === ADD_PROJECT ? setAdding(true) : setProjectId(e.target.value))}
-                    options={[...app.projects.map((p) => ({ value: p.id, label: p.name })), { value: ADD_PROJECT, label: "Add project…" }]}
-                  />
-                  {branches.options.length > 0 && (
-                    <Select icon={GitBranch} aria-label="Branch" value={branches.value} onChange={(e) => branches.choose(e.target.value)} options={branches.options} />
-                  )}
-                  <Select
-                    icon={Bot}
-                    aria-label="Agent"
-                    value={selectedAgent?.id ?? ""}
-                    onChange={(e) => {
-                      setAgentId(e.target.value);
-                      setConfig({});
-                    }}
-                    options={app.agents.map((a) => ({ value: a.id, label: a.name }))}
-                  />
+                <div className="flex min-w-0 items-center gap-0.5">
+                  <div className="hidden min-w-0 flex-wrap items-center gap-0.5 sm:flex">{pickers}</div>
                   {phoneActions}
                 </div>
                 {adding && (
@@ -174,23 +184,64 @@ export function Home({ app }: { app: AppData }) {
                     )
                   }
                 />
+                <button
+                  type="button"
+                  onClick={() => setChoosing(true)}
+                  aria-label="Project, branch and agent"
+                  className="flex max-w-full min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs text-subtle transition-colors hover:bg-hover hover:text-fg sm:hidden"
+                >
+                  {selectedProject && <ProjectIcon project={selectedProject} size="sm" />}
+                  <span className="shrink-0">{selectedProject?.name}</span>
+                  {branches.value && (
+                    <>
+                      <GitBranch className="ml-1 size-3.5 shrink-0" />
+                      <MiddleTruncate text={branches.value} tail={8} />
+                    </>
+                  )}
+                  {selectedAgent && (
+                    <>
+                      <Bot className="ml-1 size-3.5 shrink-0" />
+                      <span className="truncate">{selectedAgent.name}</span>
+                    </>
+                  )}
+                  <ChevronDown className="size-3.5 shrink-0" />
+                </button>
+                {choosing && (
+                  <Dialog sheet label="Project, branch and agent" onClose={() => setChoosing(false)} className="sm:max-w-md">
+                    <div className="flex h-12 items-center justify-between pr-2 pl-4">
+                      <h2 className="text-sm font-medium">Start in</h2>
+                      <IconButton icon={X} label="Close" size="sm" onClick={() => setChoosing(false)} />
+                    </div>
+                    <div className="flex flex-col items-start gap-1 px-2 pb-2">{pickers}</div>
+                  </Dialog>
+                )}
               </>
             )}
             <Alert>{error}</Alert>
           </section>
 
-          <div className="space-y-10 pt-10 lg:hidden">
+          <div className="space-y-8 pt-6 lg:hidden">
             {needsYou.length > 0 && <TaskList title="Needs you" tasks={needsYou} app={app} />}
             {open.length > 0 && <TaskList title="Open" tasks={open} app={app} />}
             {closed.length > 0 && <TaskList title="Recently closed" tasks={closed} app={app} />}
           </div>
         </div>
+        <div aria-hidden className="pointer-events-none sticky bottom-0 -mt-8 h-8 shrink-0 bg-linear-to-t from-bg lg:hidden" />
       </div>
     </FileDrop>
   );
 }
 
 const ADD_PROJECT = "__add";
+
+function since(ms: number): string {
+  const minutes = Math.floor((Date.now() - ms) / 60_000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h`;
+  if (minutes < 7 * 24 * 60) return `${Math.floor(minutes / (24 * 60))}d`;
+  return new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
 
 function SectionTitle({ children }: { children: string }) {
   return <h2 className="px-1 text-xs font-medium text-subtle">{children}</h2>;
@@ -210,14 +261,18 @@ function TaskList({ title, tasks, app }: { title: string; tasks: Task[]; app: Ap
             className="group flex w-full items-center gap-3 border-b border-border px-4 py-3 text-left transition-colors last:border-b-0 hover:bg-hover"
           >
             <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-medium">{t.title}</div>
-              <div className="mt-1 flex items-center gap-3">
-                <StatusBadge status={t.status} />
-                <span className="flex min-w-0 items-center gap-1.5 text-xs text-subtle">
-                  {project && <ProjectIcon project={project} size="sm" />}
-                  <span className="truncate">
-                    {project?.name} · {app.agents.find((a) => a.id === t.agentId)?.name ?? t.agentId}
-                  </span>
+              <div className="flex min-w-0 items-center gap-2.5">
+                {project && <SignalIcon project={project} signal={taskSignal(t)} />}
+                <span className="truncate text-sm font-medium">{t.title}</span>
+              </div>
+              <div className="mt-1 flex min-w-0 items-center gap-3 text-xs text-subtle">
+                <span className="flex min-w-0 items-center gap-1">
+                  <GitBranch className="size-3 shrink-0 opacity-70" />
+                  <MiddleTruncate text={t.branch} />
+                </span>
+                <span className="flex shrink-0 items-center gap-1">
+                  <Clock className="size-3 opacity-70" />
+                  {since(t.updatedAt)}
                 </span>
               </div>
             </div>

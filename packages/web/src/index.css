@@ -194,3 +194,11 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .peak-loader-run { animation-duration: 3s; }
 }
+
+.signal-run {
+  stroke-dasharray: 0.2 0.8;
+  animation: peak-climb 2.4s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .signal-run { animation-duration: 6s; }
+}

@@ -45,6 +45,7 @@ import {
   MenuItem,
   MenuSeparator,
   Markdown,
+  MiddleTruncate,
   ProjectIcon,
   StatusDot,
   Tab,
@@ -64,6 +65,7 @@ import { navigate, type TaskTab } from "./router.ts";
 
 const TAB_SHORTCUT: Record<TaskTab, Action> = { feed: "tabFeed", review: "tabReview", preview: "tabPreview", files: "tabFiles", terminal: "tabTerminal" };
 import { TerminalPanel } from "./TerminalPanel.tsx";
+import { markSeen } from "./seen.ts";
 import { socket } from "./socket.ts";
 
 export function TaskView({ task, tab, app }: { task: Task; tab: TaskTab; app: AppData }) {
@@ -87,6 +89,8 @@ export function TaskView({ task, tab, app }: { task: Task; tab: TaskTab; app: Ap
 
   const [menuError, setMenuError] = useState("");
   const keys = useBindings();
+
+  useEffect(() => markSeen(task.id), [task.id, task.updatedAt]);
 
   // Celebrate only a merge seen live, not opening a task that was merged earlier.
   const seen = useRef({ id: task.id, status: task.status });
@@ -745,16 +749,6 @@ function Feed({ task, events, before, onOlder, loading, app }: FeedProps) {
           </div>
         )}
     </FileDrop>
-  );
-}
-
-function MiddleTruncate({ text, tail = 12 }: { text: string; tail?: number }) {
-  const cut = Math.max(0, text.length - tail);
-  return (
-    <span className="flex min-w-0" title={text}>
-      <span className="truncate">{text.slice(0, cut)}</span>
-      <span className="shrink-0 whitespace-pre">{text.slice(cut)}</span>
-    </span>
   );
 }
 

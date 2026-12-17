@@ -5,7 +5,7 @@ import { api, ApiError } from "./api.ts";
 import { AuthScreen } from "./AuthScreen.tsx";
 import { DesktopSignIn } from "./DesktopSignIn.tsx";
 import { handleDesktopMenu } from "./desktop.ts";
-import { Alert, IconButton, Menu, MenuItem, MenuLabel, ProjectIcon, StatusBadge } from "./components/index.ts";
+import { Alert, IconButton, Menu, MenuItem, MenuLabel, SignalIcon, SignalMark, strongestSignal, taskSignal } from "./components/index.ts";
 import { Home } from "./Home.tsx";
 import { navigate, useRoute } from "./router.ts";
 import { filesUrl } from "./FilesPanel.tsx";
@@ -394,7 +394,7 @@ function ProjectGroup({
     <div className="pt-3 first:pt-0">
       <div className="group/project flex h-8 items-center rounded-md pr-1 transition-colors hover:bg-hover">
         <button onClick={onToggle} aria-expanded={!closed} className="flex h-full min-w-0 flex-1 items-center gap-2.5 pl-2 text-left">
-          <ProjectIcon project={project} size="md" />
+          <SignalIcon project={project} size="md" signal={closed ? strongestSignal(tasks) : null} />
           <span className="min-w-0 truncate text-sm text-fg">{project.name}</span>
           <ChevronRight
             className={`size-3.5 shrink-0 text-subtle opacity-0 transition group-hover/project:opacity-100 group-focus-visible/project:opacity-100 ${closed ? "" : "rotate-90"}`}
@@ -423,7 +423,7 @@ function TaskRow({ task, active, muted, onError }: { task: Task; active: boolean
     <div className={`group flex h-8 items-center rounded-md pr-1 transition-colors hover:bg-hover ${active ? "bg-hover" : ""}`}>
       <button onClick={() => navigate(`/t/${task.id}`)} className="flex h-full min-w-0 flex-1 items-center gap-2.5 pl-2 text-left">
         <span className="flex size-5 shrink-0 items-center justify-center">
-          <StatusBadge status={task.status} compact />
+          <SignalMark signal={active && taskSignal(task) === "done" ? null : taskSignal(task)} />
         </span>
         <span className={`min-w-0 flex-1 truncate text-sm ${active ? "font-medium text-fg" : muted ? "text-subtle" : "text-muted group-hover:text-fg"}`}>{task.title}</span>
       </button>

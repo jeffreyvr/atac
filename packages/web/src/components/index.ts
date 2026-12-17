@@ -6,11 +6,13 @@ export { Button, IconButton, type ButtonProps, type ButtonVariant } from "./Butt
 export { Composer } from "./Composer.tsx";
 export { Input, SecretInput, Select, Textarea, type SelectOption } from "./Field.tsx";
 export { Logo } from "./Logo.tsx";
+export { MiddleTruncate } from "./MiddleTruncate.tsx";
 export { Loader } from "./Loader.tsx";
 export { Avatar } from "./Avatar.tsx";
 export { Markdown } from "./Markdown.tsx";
 export { Menu, MenuItem, MenuLabel, MenuSeparator } from "./Menu.tsx";
 export { ProjectIcon } from "./ProjectIcon.tsx";
+export { SignalIcon, SignalMark, strongestSignal, taskSignal, type Signal } from "./TaskSignal.tsx";
 export { SegmentedControl, type Segment } from "./SegmentedControl.tsx";
 export { Tab, Tabs } from "./Tabs.tsx";
 export { StepSlider } from "./StepSlider.tsx";
