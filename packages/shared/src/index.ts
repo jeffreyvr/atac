@@ -68,6 +68,9 @@ export type TaskEventData =
   | { type: "update"; update: SessionUpdate }
   | { type: "permission"; requestId: string; toolCall: ToolCallUpdate; options: PermissionOption[] }
   | { type: "permission_resolved"; requestId: string; optionId: string | null }
+  | { type: "secrets_request"; requestId: string; reason?: string; secrets: SecretRequestItem[] }
+  /** Only the names the user saved; values never enter the event log. `null` when they declined or the turn ended. */
+  | { type: "secrets_resolved"; requestId: string; provided: string[] | null }
   | { type: "stop"; stopReason: StopReason }
   | { type: "error"; message: string }
   | { type: "status"; status: TaskStatus };
@@ -80,6 +83,11 @@ export type ServerMessage =
   | { type: "task"; task: Task }
   | { type: "task_removed"; taskId: string }
   | { type: "agents"; agents: AgentInfo[] };
+
+export type SecretRequestItem = { name: string; description?: string; saved: boolean };
+
+/** A preview secret as the API shows it: the value never leaves the server. */
+export type ProjectSecret = { name: string; updatedAt: number };
 
 export type PreviewStatus = "unavailable" | "unconfigured" | "stopped" | "starting" | "running" | "error";
 

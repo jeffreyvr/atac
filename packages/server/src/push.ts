@@ -69,8 +69,9 @@ export class Push {
     const base = { url: `/t/${t.id}`, tag: t.id };
     const turn = () => latestTurn(tasks.events(t.id));
     if (t.status === "waiting") {
-      const permission = turn().permission;
-      return { ...base, title: `${t.title} needs you`, body: permission?.title ? `Asks permission: ${permission.title}` : "The agent is waiting for an answer." };
+      const { permission, secrets } = turn();
+      const body = secrets ? `Asks for secrets: ${secrets.join(", ")}` : permission?.title ? `Asks permission: ${permission.title}` : "The agent is waiting for an answer.";
+      return { ...base, title: `${t.title} needs you`, body };
     }
     if (!before || !BUSY.includes(before) || t.queued.length) return null;
     if (t.status === "idle") return { ...base, title: t.title, body: snippet(turn().reply) || "The agent finished." };

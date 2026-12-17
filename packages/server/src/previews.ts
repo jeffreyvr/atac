@@ -50,8 +50,8 @@ const project = (taskId: string) => `atac-${taskId}`;
 const randomToken = () => Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("base64url");
 const isLoopback = (host: string) => /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(host);
 
-async function run(cmd: string[], cwd?: string): Promise<{ code: number; out: string }> {
-  const proc = Bun.spawn(cmd, { cwd, stdout: "pipe", stderr: "pipe" });
+async function run(cmd: string[], cwd?: string, env?: Record<string, string>): Promise<{ code: number; out: string }> {
+  const proc = Bun.spawn(cmd, { cwd, env: env && { ...process.env, ...env }, stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   return { code, out: out + err };
 }
@@ -61,6 +61,13 @@ function page(status: number, title: string, body: string) {
 <body style="font:15px system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;margin:0;background:#0a0a0a;color:#e5e5e5">
 <div style="max-width:28rem;padding:1.5rem;text-align:center"><h1 style="font-size:18px">${title}</h1><p style="color:#a1a1a1">${body}</p></div>`;
   return new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
+}
+
+/** Replaces secret values in output with their names, longest first so a value inside another stays hidden too. */
+export function redact(text: string, secrets: Record<string, string>): string {
+  const entries = Object.entries(secrets).filter(([, v]) => v.length >= 4).sort(([, a], [, b]) => b.length - a.length);
+  for (const [name, value] of entries) text = text.replaceAll(value, `[${name}]`);
+  return text;
 }
 
 export class PreviewManager {
@@ -77,6 +84,7 @@ export class PreviewManager {
       domain?: string;
       host: string;
       worktreeOf(taskId: string): string | null;
+      secretsOf(taskId: string): Record<string, string>;
     },
   ) {
     const suffix = ["atac.localhost", "localhost", opts.domain].filter(Boolean).map((d) => d!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
@@ -231,37 +239,38 @@ export class PreviewManager {
     return server.port!;
   }
 
-  private async compose(taskId: string, worktree: string, config: PreviewConfig, args: string[], s: State) {
+  private async compose(taskId: string, worktree: string, config: PreviewConfig, args: string[], s: State, secrets: Record<string, string>) {
     const cmd = ["docker", "compose", "-p", project(taskId), "-f", config.file, "-f", join(this.dir(taskId), "override.yaml"), ...args];
     this.appendLog(s, `$ docker compose ${args.join(" ")}\n`);
-    const r = await run(cmd, worktree);
+    // Secrets reach Compose only through its environment, for ${NAME} in the file and for the services below, so their
+    // values are never written to disk. Compose doesn't print them, but a failing command might, so the log hides them.
+    const r = await run(cmd, worktree, secrets);
+    r.out = redact(r.out, secrets);
     this.appendLog(s, r.out);
     if (r.code !== 0) throw new PreviewError(`docker compose ${args[0]} failed. See the preview logs.`);
     return r.out;
   }
 
   private async boot(taskId: string, worktree: string, config: PreviewConfig, s: State) {
+    const secrets = this.opts.secretsOf(taskId);
+    // Only the names go in the file; Compose reads each value from its own environment.
+    const secretLines = Object.keys(secrets).map((k) => `      ${k}: ${JSON.stringify(`\${${k}}`)}`);
     const lines = ["services:"];
     for (const name of config.services) {
       lines.push(`  ${JSON.stringify(name)}:`, "    container_name: !reset null");
       if (name === config.service)
-        lines.push(
-          "    ports: !override",
-          `      - ${JSON.stringify(`127.0.0.1::${config.port}`)}`,
-          "    environment:",
-          `      ATAC_PREVIEW_URL: ${JSON.stringify(s.url)}`,
-        );
-      else lines.push("    ports: !reset []");
+        lines.push("    ports: !override", `      - ${JSON.stringify(`127.0.0.1::${config.port}`)}`, "    environment:", ...secretLines, `      ATAC_PREVIEW_URL: ${JSON.stringify(s.url)}`);
+      else lines.push("    ports: !reset []", ...(secretLines.length ? ["    environment:", ...secretLines] : []));
     }
     mkdirSync(this.dir(taskId), { recursive: true });
     writeFileSync(join(this.dir(taskId), "override.yaml"), lines.join("\n") + "\n");
 
-    await this.compose(taskId, worktree, config, ["up", "-d", "--build", "--remove-orphans"], s);
-    const port = (await this.compose(taskId, worktree, config, ["port", config.service, String(config.port)], s)).trim().split(":").pop();
+    await this.compose(taskId, worktree, config, ["up", "-d", "--build", "--remove-orphans"], s, secrets);
+    const port = (await this.compose(taskId, worktree, config, ["port", config.service, String(config.port)], s, secrets)).trim().split(":").pop();
     s.hostPort = Number(port);
     if (!s.hostPort) throw new PreviewError(`Service ${config.service} doesn't publish port ${config.port}`);
     if (config.setup && !s.setupDone) {
-      await this.compose(taskId, worktree, config, ["exec", "-T", config.service, "sh", "-c", config.setup], s);
+      await this.compose(taskId, worktree, config, ["exec", "-T", config.service, "sh", "-c", config.setup], s, secrets);
       s.setupDone = true;
     }
     await this.waitHealthy(taskId, s, config);
@@ -318,7 +327,7 @@ export class PreviewManager {
     const s = this.states.get(taskId);
     if (!s) return "";
     const r = await run(["docker", "compose", "-p", project(taskId), "logs", "--no-color", "--tail", "200"]);
-    return `${s.log}${r.out.trim() ? `\n--- container logs ---\n${r.out}` : ""}`;
+    return `${s.log}${r.out.trim() ? `\n--- container logs ---\n${redact(r.out, this.opts.secretsOf(taskId))}` : ""}`;
   }
 
   openUrl(taskId: string): string {

@@ -265,9 +265,11 @@ export class RemoteMcp {
       ...(turn.prompt !== null ? { last_prompt: turn.prompt } : {}),
       latest_reply: turn.reply,
       ...(turn.error ? { error: turn.error } : {}),
-      ...(t.status === "waiting" && turn.permission
-        ? { needs_user: `The agent asks permission for "${turn.permission.title ?? "a tool call"}". The user answers in ATAC at the url.` }
-        : {}),
+      ...(t.status === "waiting" && turn.secrets
+        ? { needs_user: `The agent asks for secrets (${turn.secrets.join(", ")}). The user enters them in ATAC at the url, never in a message.` }
+        : t.status === "waiting" && turn.permission
+          ? { needs_user: `The agent asks permission for "${turn.permission.title ?? "a tool call"}". The user answers in ATAC at the url.` }
+          : {}),
       ...(changes ? { changed_files: changes } : {}),
     };
   }

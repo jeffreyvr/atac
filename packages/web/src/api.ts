@@ -1,4 +1,4 @@
-import type { AgentConfig, AgentInfo, AgentPreset, AuthState, DictationState, FolderListing, GitHubRepo, GitHubState, GitIdentity, McpToken, McpTokenAccess, Preview, SkillSource, Profile, Project, SetupCheck, Task, UpdateChannel, UpdateState } from "@atac/shared";
+import type { AgentConfig, AgentInfo, AgentPreset, AuthState, DictationState, FolderListing, GitHubRepo, GitHubState, GitIdentity, McpToken, McpTokenAccess, Preview, ProjectSecret, SkillSource, Profile, Project, SetupCheck, Task, UpdateChannel, UpdateState } from "@atac/shared";
 
 export type Delegated = { delegated: true };
 
@@ -96,6 +96,11 @@ export const api = {
   unqueue: (taskId: string, id: string) => post<Task>(`/api/tasks/${taskId}/unqueue`, { id }),
   answerPermission: (taskId: string, requestId: string, optionId: string | null) =>
     post(`/api/tasks/${taskId}/permission`, { requestId, optionId }),
+  /** `values: null` declines. Empty values are left out, which keeps a saved value or skips a new one. */
+  answerSecrets: (taskId: string, requestId: string, values: Record<string, string> | null) => post(`/api/tasks/${taskId}/secrets`, { requestId, values }),
+  projectSecrets: (projectId: string) => get<ProjectSecret[]>(`/api/projects/${projectId}/secrets`),
+  setProjectSecret: (projectId: string, name: string, value: string) => post<ProjectSecret[]>(`/api/projects/${projectId}/secrets/${encodeURIComponent(name)}`, { value }),
+  removeProjectSecret: (projectId: string, name: string) => del<ProjectSecret[]>(`/api/projects/${projectId}/secrets/${encodeURIComponent(name)}`),
   diff: (taskId: string) => get<string>(`/api/tasks/${taskId}/diff`),
   revert: (taskId: string, file: string) => post(`/api/tasks/${taskId}/revert`, { file }),
   merge: (taskId: string, push = false, keepOpen = false) => post<{ pushed: boolean } | Delegated>(`/api/tasks/${taskId}/merge`, { push, keepOpen }),

@@ -1,8 +1,9 @@
 import type { Preview, Task } from "@atac/shared";
-import { Container, ExternalLink, LoaderCircle, Play, RotateCw, ScrollText, Sparkles, Square } from "lucide-react";
+import { Container, ExternalLink, KeyRound, LoaderCircle, Play, RotateCw, ScrollText, Sparkles, Square } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "./api.ts";
 import { Alert, Button, errorMessage, IconButton } from "./components/index.ts";
+import { PreviewSecrets } from "./PreviewSecrets.tsx";
 import { navigate } from "./router.ts";
 
 export function PreviewPanel({ task, onTaskCreated }: { task: Task; onTaskCreated(): Promise<void> }) {
@@ -10,6 +11,7 @@ export function PreviewPanel({ task, onTaskCreated }: { task: Task; onTaskCreate
   const [logs, setLogs] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [secretsOpen, setSecretsOpen] = useState(false);
   // Bumping it reloads the frame; the frame's own location is on another origin, so it can't be read.
   const [frame, setFrame] = useState(0);
   const closed = task.status === "merged" || task.status === "discarded";
@@ -101,6 +103,9 @@ export function PreviewPanel({ task, onTaskCreated }: { task: Task; onTaskCreate
             </div>
           </div>
           <div className="ml-auto flex items-center gap-1">
+            <Button variant="ghost" size="sm" icon={KeyRound} aria-expanded={secretsOpen} onClick={() => setSecretsOpen((o) => !o)}>
+              Secrets
+            </Button>
             {status !== "unavailable" && (
               <Button variant="ghost" size="sm" icon={ScrollText} onClick={toggleLogs}>
                 {logsOpen ? "Hide logs" : "Logs"}
@@ -131,6 +136,7 @@ export function PreviewPanel({ task, onTaskCreated }: { task: Task; onTaskCreate
         </div>
         {preview.error && <Alert tone={status === "unavailable" ? "warning" : "danger"}>{preview.error}</Alert>}
         <Alert>{error}</Alert>
+        {secretsOpen && <PreviewSecrets projectId={task.projectId} running={status === "running"} />}
         {logsOpen && (
           <pre className="max-h-72 overflow-auto rounded-xl border border-border bg-bg px-3 py-2.5 font-mono text-xs leading-5 whitespace-pre-wrap text-muted">
             {logs || "No output yet."}

@@ -1,5 +1,5 @@
 import type { McpServer } from "@agentclientprotocol/sdk";
-import type { PromptAttachment } from "@atac/shared";
+import type { PromptAttachment, SecretRequestItem } from "@atac/shared";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { UserError } from "./errors.ts";
@@ -7,6 +7,7 @@ import { worktreeFile } from "./files.ts";
 import type { PreviewManager } from "./previews.ts";
 import { commitMessage, type Publisher } from "./publish.ts";
 import { captureScreenshot } from "./screenshot.ts";
+import { secretName, type SecretStore } from "./secrets.ts";
 import type { TaskManager } from "./tasks.ts";
 import { MAX_UPLOAD_BYTES, saveUpload } from "./uploads.ts";
 
@@ -24,6 +25,7 @@ export class AgentTools {
     private tasks: TaskManager,
     private previews: PreviewManager,
     private publisher: Publisher,
+    private secrets: SecretStore,
     private baseUrl: () => string,
   ) {}
 
@@ -55,6 +57,7 @@ export class AgentTools {
     if (tool === "screenshot") return Response.json(await this.screenshot(taskId, worktree, body));
     if (tool === "start-preview") return Response.json(await this.startPreview(taskId));
     if (tool === "share") return Response.json(await this.share(taskId, worktree, body));
+    if (tool === "request-secrets") return Response.json(await this.requestSecrets(taskId, body));
     if (tool === "push") {
       if (!commitMessage(body.message)) throw new UserError("message is required: the commit message for the whole task");
       const pushed = await this.publisher.push(taskId, body.message);
@@ -95,6 +98,36 @@ export class AgentTools {
     if (done.status === "running") return { text: "The preview is running. Take screenshots with screenshot_preview; the user can open it from the Preview tab." };
     const log = (await this.previews.logs(taskId)).trim().split("\n").slice(-30).join("\n");
     throw new UserError(`The preview didn't start: ${done.error ?? done.status}.${log ? `\nLast lines of its log:\n${log}` : ""}`);
+  }
+
+  private async requestSecrets(taskId: string, body: Record<string, unknown>) {
+    const raw = Array.isArray(body.secrets) ? body.secrets : [];
+    if (!raw.length || raw.length > 20) throw new UserError("secrets must list 1 to 20 secrets, each with a name");
+    const projectId = this.tasks.getTask(taskId).projectId;
+    const existing = new Set(this.secrets.list(projectId).map((x) => x.name));
+    const items = new Map<string, SecretRequestItem>();
+    for (const entry of raw) {
+      const e = (typeof entry === "string" ? { name: entry } : (entry ?? {})) as Record<string, unknown>;
+      const name = secretName(e.name);
+      const description = typeof e.description === "string" && e.description.trim() ? e.description.trim().slice(0, 300) : undefined;
+      items.set(name, { name, ...(description ? { description } : {}), saved: existing.has(name) });
+    }
+    const provided = await this.tasks.requestSecrets(taskId, caption(body.reason), [...items.values()]);
+    if (!provided) return { text: "The user declined to enter the secrets. Don't ask for them in the chat; go on without them, or tell the user what won't work." };
+    const kept = [...items.values()].filter((x) => x.saved && !provided.includes(x.name)).map((x) => x.name);
+    const skipped = [...items.values()].filter((x) => !x.saved && !provided.includes(x.name)).map((x) => x.name);
+    const running = (await this.previews.get(taskId)).status === "running";
+    return {
+      text: [
+        provided.length ? `The user saved ${provided.join(", ")}.` : "The user saved no new values.",
+        kept.length ? `${kept.join(", ")} kept the value already saved.` : "",
+        skipped.length ? `They left ${skipped.join(", ")} empty, so the preview won't have them.` : "",
+        "You never see the values. ATAC passes the project's secrets to every docker compose command it runs for the preview, so ${NAME} in the Compose file and build args works, and sets them in every service's environment.",
+        running ? "The preview is running with its old environment: ask the user to stop and start it from the Preview tab." : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
+    };
   }
 
   private async screenshot(taskId: string, worktree: string, body: Record<string, unknown>) {

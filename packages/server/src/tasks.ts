@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { selectChoices, type AgentConfig, type PermissionOption, type Project, type Task, type TaskEvent, type TaskEventData, type TaskStatus, type ToolCallUpdate } from "@atac/shared";
+import { selectChoices, type AgentConfig, type PermissionOption, type Project, type SecretRequestItem, type Task, type TaskEvent, type TaskEventData, type TaskStatus, type ToolCallUpdate } from "@atac/shared";
 import { existsSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { AgentProcess, parseConfig, type AgentStore } from "./agents.ts";
@@ -52,11 +52,15 @@ const toTask = (r: TaskRow): Task => ({
 const newId = () => crypto.randomUUID().replaceAll("-", "").slice(0, 12);
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "task";
 
+/** What the agent is waiting on: a permission prompt, or a form for the secrets named in it. */
+type Question = { kind: "permission" } | { kind: "secrets"; names: string[] };
+
 type Listener = { onEvent(taskId: string, event: TaskEvent): void; onTask(task: Task): void; onRemove?(taskId: string): void };
 
 export const AGENT_BRIEF = `You are working in an ATAC task: a git worktree whose chat the user follows in ATAC's web app, often on a phone, without access to your screen or the worktree's files.
 
 - Show the user what you made instead of only describing it. Call the atac MCP tool share_file for an image or file in the worktree, and screenshot_preview to capture the task's running preview, the app ATAC starts with Docker Compose; start_preview starts it, after the user approves. After a visible UI change, when the project has a preview, share a screenshot of the result.
+- When the preview needs a real secret, such as a license key, API key, or token, call request_secrets. It shows the user a form, keeps the values out of the chat and the worktree, and gives them to the preview as environment variables. Never ask the user to paste a secret into the chat or put it in a file in the worktree.
 - Markdown images and links in your replies that use worktree paths, such as ![Login page](docs/login.png), show inline in the chat.
 - ATAC commits your changes to this task's branch at the end of every turn, so you don't need to commit. The worktree has its own branch, made from the task's base branch. Don't check out the base branch or merge into it with git; ATAC merges it when the user asks.
 - When the user asks to publish the work, use the atac tools: push_branch pushes the branch to origin, open_pull_request also opens a GitHub pull request and returns its link, and merge_into_base asks the user to approve, then ATAC merges the branch after your turn ends.
@@ -70,19 +74,21 @@ export function latestTurn(events: TaskEvent[]) {
     .join("")
     .trim();
   const resolved = new Set(events.flatMap((e) => (e.type === "permission_resolved" ? [e.requestId] : [])));
+  const answered = new Set(events.flatMap((e) => (e.type === "secrets_resolved" ? [e.requestId] : [])));
   return {
     prompt: start >= 0 ? (events[start] as Extract<TaskEvent, { type: "prompt" }>).text : null,
     reply: reply || null,
     stopReason: turn.findLast((e) => e.type === "stop")?.stopReason ?? null,
     error: turn.findLast((e) => e.type === "error")?.message ?? null,
     permission: events.findLast((e): e is Extract<TaskEvent, { type: "permission" }> => e.type === "permission" && !resolved.has(e.requestId))?.toolCall ?? null,
+    secrets: events.findLast((e): e is Extract<TaskEvent, { type: "secrets_request" }> => e.type === "secrets_request" && !answered.has(e.requestId))?.secrets.map((x) => x.name) ?? null,
   };
 }
 
 export class TaskManager {
   private agents = new Map<string, AgentProcess>();
   private stopping = new Set<string>();
-  private permissions = new Map<string, { taskId: string; resolve(optionId: string | null): void }>();
+  private questions = new Map<string, { taskId: string; resolve(answer: any): void } & Question>();
   private mergesAfterTurn = new Map<string, Merge & { message: string }>();
   private mergesFromReview = new Map<string, Merge>();
   mergeApproved: (taskId: string, merge: Merge, message: string) => Promise<unknown> = (id, merge, message) => (merge.keepOpen ? this.mergeAndContinue(id, message) : this.merge(id, message));
@@ -146,7 +152,7 @@ export class TaskManager {
     this.db.run("DELETE FROM projects WHERE id = ?", [id]);
   }
 
-  private project(id: string): Project {
+  project(id: string): Project {
     const p = this.listProjects().find((p) => p.id === id);
     if (!p) throw new UserError("Project not found");
     return p;
@@ -313,7 +319,7 @@ export class TaskManager {
         onPermission: (toolCall, options, signal) => this.askPermission(taskId, toolCall, options, signal),
         onExit: (message) => {
           this.agents.delete(taskId);
-          for (const [id, p] of this.permissions) if (p.taskId === taskId) p.resolve(null), this.permissions.delete(id);
+          for (const [id, p] of this.questions) if (p.taskId === taskId) p.resolve(null), this.questions.delete(id);
           if (this.stopping.delete(taskId)) return;
           this.append(taskId, { type: "error", message });
           if (["running", "waiting"].includes(this.row(taskId).status)) this.setStatus(taskId, "error");
@@ -353,24 +359,70 @@ export class TaskManager {
 
   private askPermission(taskId: string, toolCall: ToolCallUpdate, options: PermissionOption[], signal: AbortSignal): Promise<string | null> {
     const requestId = newId();
+    return this.ask<string>(
+      taskId,
+      requestId,
+      { kind: "permission" },
+      { type: "permission", requestId, toolCall, options },
+      (optionId) => ({ type: "permission_resolved", requestId, optionId }),
+      signal,
+    );
+  }
+
+  private ask<T>(
+    taskId: string,
+    requestId: string,
+    question: Question,
+    asked: TaskEventData,
+    answered: (answer: T | null) => TaskEventData,
+    signal?: AbortSignal,
+  ): Promise<T | null> {
     return new Promise((resolvePromise) => {
-      const finish = (optionId: string | null) => {
-        if (!this.permissions.delete(requestId)) return;
-        this.append(taskId, { type: "permission_resolved", requestId, optionId });
+      const finish = (answer: T | null) => {
+        if (!this.questions.delete(requestId)) return;
+        this.append(taskId, answered(answer));
         if (this.row(taskId).status === "waiting") this.setStatus(taskId, "running");
-        resolvePromise(optionId);
+        resolvePromise(answer);
       };
-      this.permissions.set(requestId, { taskId, resolve: finish });
-      signal.addEventListener("abort", () => finish(null), { once: true });
-      this.append(taskId, { type: "permission", requestId, toolCall, options });
+      this.questions.set(requestId, { taskId, ...question, resolve: finish });
+      signal?.addEventListener("abort", () => finish(null), { once: true });
+      this.append(taskId, asked);
       this.setStatus(taskId, "waiting");
     });
   }
 
   answerPermission(taskId: string, requestId: string, optionId: string | null) {
-    const pending = this.permissions.get(requestId);
-    if (!pending || pending.taskId !== taskId) throw new UserError("That request was already answered");
+    const pending = this.questions.get(requestId);
+    if (!pending || pending.taskId !== taskId || pending.kind !== "permission") throw new UserError("That request was already answered");
     pending.resolve(optionId);
+  }
+
+  /**
+   * Shows the user a form for secret values in the chat and resolves with the names they saved, or null when they
+   * decline. The server saves the values before it answers, so they never pass through here or the event log.
+   */
+  requestSecrets(taskId: string, reason: string | undefined, secrets: SecretRequestItem[]): Promise<string[] | null> {
+    if (this.row(taskId).status !== "running") throw new UserError("Ask for secrets during a turn");
+    const requestId = newId();
+    return this.ask<string[]>(
+      taskId,
+      requestId,
+      { kind: "secrets", names: secrets.map((x) => x.name) },
+      { type: "secrets_request", requestId, ...(reason ? { reason } : {}), secrets },
+      (provided) => ({ type: "secrets_resolved", requestId, provided }),
+    );
+  }
+
+  /** The names a pending secrets request asked for, so the server can check an answer before it saves anything. */
+  pendingSecrets(taskId: string, requestId: string): string[] {
+    const pending = this.questions.get(requestId);
+    if (!pending || pending.taskId !== taskId || pending.kind !== "secrets") throw new UserError("That request was already answered");
+    return pending.names;
+  }
+
+  answerSecrets(taskId: string, requestId: string, provided: string[] | null) {
+    this.pendingSecrets(taskId, requestId);
+    this.questions.get(requestId)!.resolve(provided);
   }
 
   async requestMerge(taskId: string, push: boolean, message: string): Promise<Merge | null> {
@@ -421,7 +473,7 @@ export class TaskManager {
   cancel(taskId: string) {
     this.mergesAfterTurn.delete(taskId);
     this.mergesFromReview.delete(taskId);
-    for (const p of [...this.permissions.values()]) if (p.taskId === taskId) p.resolve(null);
+    for (const p of [...this.questions.values()]) if (p.taskId === taskId) p.resolve(null);
     this.agents.get(taskId)?.cancel();
   }
 
@@ -475,7 +527,7 @@ export class TaskManager {
 
   async remove(taskId: string) {
     const row = this.row(taskId);
-    for (const p of [...this.permissions.values()]) if (p.taskId === taskId) p.resolve(null);
+    for (const p of [...this.questions.values()]) if (p.taskId === taskId) p.resolve(null);
     if (row.status !== "merged" && row.status !== "discarded") await this.close(row, "discarded");
     this.db.run("DELETE FROM tasks WHERE id = ?", [taskId]);
     this.seqs.delete(taskId);

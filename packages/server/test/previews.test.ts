@@ -31,7 +31,7 @@ x-atac:
   preview:
     service: web
     port: 8000
-    setup: echo "$ATAC_PREVIEW_URL" > /tmp/url && cp /tmp/url /app/www/url.txt
+    setup: echo "$ATAC_PREVIEW_URL" > /tmp/url && cp /tmp/url /app/www/url.txt && echo "key is $LICENSE_KEY"
     health: /
 `,
   );
@@ -91,9 +91,18 @@ x-atac:
     });
     base = `http://127.0.0.1:${app.server.port}`;
     cookie = (await fetch(`${base}/auth/local?token=t`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0]!;
-    await call("POST", "/api/projects", { path: repo });
+    const project = (await call("POST", "/api/projects", { path: repo })).body;
+    await call("POST", `/api/projects/${project.id}/secrets/LICENSE_KEY`, { value: "lic-$HOME-'quoted'" });
 
     const first = await startPreview();
+    const env = (service: string) =>
+      Bun.spawnSync(["docker", "compose", "-p", `atac-${first.id}`, "exec", "-T", service, "printenv", "LICENSE_KEY"]).stdout.toString().trim();
+    expect(env("web")).toBe("lic-$HOME-'quoted'");
+    expect(env("cache")).toBe("lic-$HOME-'quoted'");
+    expect(readFileSync(join(root, "data/previews", first.id, "override.yaml"), "utf8")).not.toContain("lic-");
+    const previewLog = (await call("GET", `/api/tasks/${first.id}/preview/logs`)).body as string;
+    expect(previewLog).toContain("key is [LICENSE_KEY]");
+    expect(previewLog).not.toContain("lic-");
     expect(first.url).toBe(`http://${first.id}.localhost:${app.server.port}`);
 
     expect((await viaPreview(first.url, { cookie })).status).toBe(401);

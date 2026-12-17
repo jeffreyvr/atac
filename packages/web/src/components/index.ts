@@ -4,7 +4,7 @@ export { Dialog } from "./Dialog.tsx";
 export { Switch } from "./Switch.tsx";
 export { Button, IconButton, type ButtonProps, type ButtonVariant } from "./Button.tsx";
 export { Composer } from "./Composer.tsx";
-export { Input, Select, Textarea, type SelectOption } from "./Field.tsx";
+export { Input, SecretInput, Select, Textarea, type SelectOption } from "./Field.tsx";
 export { Logo } from "./Logo.tsx";
 export { Avatar } from "./Avatar.tsx";
 export { Markdown } from "./Markdown.tsx";

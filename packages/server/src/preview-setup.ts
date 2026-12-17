@@ -34,7 +34,8 @@ What to write:
 - Otherwise create \`.atac/compose.yaml\`, plus a Dockerfile in \`.atac/\` if the stack needs one. Compose resolves paths relative to the file, so a file in \`.atac/\` uses \`context: ..\` and mounts \`..:/app\`.
 - Run everything the app needs, such as its database, cache, or queue worker, as services in the same file, and connect the app to them by service name.
 - A fresh checkout has no installed dependencies, build output, or env file. Install dependencies, build assets, create the env file from its example, and run migrations and seeders inside the containers, through \`setup\` or a service's command.
-- Use development values for secrets and passwords, never real credentials.
+- Use development values for passwords and keys the app makes up itself, such as database passwords and app keys.
+- When the app needs a real secret that only the user has, such as a license key for a private package registry or an API key, read it from an environment variable: \`\${NAME}\` in the Compose file (for build args too), or the variable itself inside the containers. Then call the atac tool request_secrets with those names. ATAC asks the user for the values in a form, stores them outside the worktree, and passes them to every \`docker compose\` command and to every service's environment. Never write real secrets into the repository, and never ask for them in the chat. If the user skips one, make the app start without it where you can.
 
 When the config is ready, end your turn with a short summary of what you set up. ATAC then starts the preview itself. If it fails, ATAC sends you the error and the logs; fix the cause and end your turn again. If you start containers yourself to check your work, pass \`-p atac-check\` to every \`docker compose\` command and run \`docker compose -p atac-check down -v\` when you are done, so nothing is left running.`;
 

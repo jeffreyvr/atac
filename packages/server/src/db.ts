@@ -78,6 +78,13 @@ export function openDb(file: string): Database {
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS project_secrets (
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      value TEXT NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (project_id, name)
+    );
     CREATE TABLE IF NOT EXISTS events (
       task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
       seq INTEGER NOT NULL,

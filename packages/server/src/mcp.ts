@@ -44,6 +44,33 @@ const tools = [
     },
   },
   {
+    name: "request_secrets",
+    description:
+      "Ask the user for secrets the preview needs, such as license keys or API tokens, in a form in the chat. The call waits for their answer. " +
+      "The values never reach you, the chat, or the worktree: ATAC stores them for the project and gives them to the preview as environment variables, " +
+      "in every docker compose command (for ${NAME} interpolation and build args) and in every service. Use it instead of asking the user to paste secrets or write them to a file. " +
+      "Don't use it for values you can make up, such as local database passwords.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        secrets: {
+          type: "array",
+          description: "The secrets to ask for, 1 to 20.",
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string", description: "The environment variable name, such as STRIPE_SECRET_KEY." },
+              description: { type: "string", description: "What it is and where the user finds it, shown under the field." },
+            },
+            required: ["name"],
+          },
+        },
+        reason: { type: "string", description: "A short note on what the preview needs them for, shown above the form." },
+      },
+      required: ["secrets"],
+    },
+  },
+  {
     name: "push_branch",
     description:
       "Push this task to the project's origin remote as one commit with your message, replacing what an earlier push put on the branch there. ATAC commits your changes first. Use it when the user asks to push.",
@@ -93,6 +120,7 @@ const ROUTES: Record<string, string> = {
   screenshot_preview: "screenshot",
   start_preview: "start-preview",
   share_file: "share",
+  request_secrets: "request-secrets",
   push_branch: "push",
   open_pull_request: "pull-request",
   merge_into_base: "merge",

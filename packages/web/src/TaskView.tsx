@@ -37,6 +37,7 @@ import {
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, rawFileUrl } from "./api.ts";
 import type { AppData } from "./App.tsx";
+import { SecretsRequest, type SecretsRequestItem } from "./SecretsRequest.tsx";
 import {
   AgentOptionsMenu,
   Alert,
@@ -175,6 +176,7 @@ type FeedItem =
   | { kind: "tools"; key: string; tools: Extract<FeedItem, { kind: "tool" }>[] }
   | { kind: "plan"; key: string; entries: { content: string; status: string }[] }
   | { kind: "permission"; key: string; requestId: string; title: string; options: { optionId: string; name: string; kind: string }[]; resolved: string | null | undefined }
+  | ({ kind: "secrets"; key: string } & SecretsRequestItem)
   | { kind: "notice"; key: string; text: string; tone: "danger" | "info" | "success" | "warning" };
 
 const IMAGE_EXT: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
@@ -214,6 +216,7 @@ function toFeed(events: TaskEvent[], taskId: string): FeedItem[] {
   const items: FeedItem[] = [];
   const tools = new Map<string, Extract<FeedItem, { kind: "tool" }>>();
   const perms = new Map<string, Extract<FeedItem, { kind: "permission" }>>();
+  const secretAsks = new Map<string, Extract<FeedItem, { kind: "secrets" }>>();
   for (const e of events) {
     switch (e.type) {
       case "prompt":
@@ -268,6 +271,17 @@ function toFeed(events: TaskEvent[], taskId: string): FeedItem[] {
       case "permission_resolved": {
         const item = perms.get(e.requestId);
         if (item) item.resolved = e.optionId;
+        break;
+      }
+      case "secrets_request": {
+        const item = { kind: "secrets" as const, key: `k${e.seq}`, requestId: e.requestId, reason: e.reason, secrets: e.secrets, provided: undefined };
+        secretAsks.set(e.requestId, item);
+        items.push(item);
+        break;
+      }
+      case "secrets_resolved": {
+        const item = secretAsks.get(e.requestId);
+        if (item) item.provided = e.provided;
         break;
       }
       case "stop":
@@ -550,6 +564,8 @@ function Feed({ task, events, loading, app }: { task: Task; events: TaskEvent[];
             )}
           </div>
         );
+      case "secrets":
+        return <SecretsRequest key={item.key} taskId={task.id} item={item} />;
       case "notice":
         return (
           <Alert key={item.key} tone={item.tone}>

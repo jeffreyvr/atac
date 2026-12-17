@@ -71,7 +71,9 @@ x-atac:
     health: /          # optional, the path ATAC waits for before showing the URL
 ```
 
-ATAC sets `ATAC_PREVIEW_URL` in the preview service, so the app can use it as its base URL. Host ports and container names in the file are ignored, so tasks never collide. Merging or discarding a task deletes its preview, including volumes.
+ATAC sets `ATAC_PREVIEW_URL` in the preview service, so the app can use it as its base URL.
+
+Previews that need real secrets, such as license keys for a private package registry or API keys, get them from the project's secrets. An agent asks for them with the `request_secrets` tool, which shows a form in the chat; you can also add them under Secrets on the Preview tab. ATAC keeps the values in its database, outside every worktree, and agents only see the names. Each `docker compose` command for a preview gets them as environment variables, so `${NAME}` works in the Compose file and its build args, and every service gets them in its environment. Preview logs show `[NAME]` in place of a value. Restart a running preview to pick up changes. Host ports and container names in the file are ignored, so tasks never collide. Merging or discarding a task deletes its preview, including volumes.
 
 Previews are private. Open them from the task's Preview tab, which signs that browser in to the preview. Their address depends on where you reach ATAC:
 

@@ -16,6 +16,7 @@ import { handleUpload, serveUpload } from "./uploads.ts";
 import { GitError } from "./git.ts";
 import { SETUP_LABEL, SETUP_PROMPT, SETUP_TITLE, watchPreviewSetup } from "./preview-setup.ts";
 import { PreviewError, PreviewManager } from "./previews.ts";
+import { SecretStore, secretName, secretValue } from "./secrets.ts";
 import { McpTokens, RemoteMcp } from "./remote-mcp.ts";
 import { Push } from "./push.ts";
 import { GitHub } from "./github.ts";
@@ -59,7 +60,14 @@ export function startServer(opts: ServerOptions) {
   const auth = new Auth(db, opts.localToken);
   const agents = new AgentStore(db, join(opts.dataDir, "probe"), opts.agents ?? agentsFromEnv());
   const tasks = new TaskManager(db, opts.dataDir, agents);
-  const previews = new PreviewManager(opts.dataDir, { domain: opts.previewDomain, host: opts.host, worktreeOf: (id) => tasks.worktree(id) });
+  const secrets = new SecretStore(db);
+  const projectOf = (taskId: string) => tasks.getTask(taskId).projectId;
+  const previews = new PreviewManager(opts.dataDir, {
+    domain: opts.previewDomain,
+    host: opts.host,
+    worktreeOf: (id) => tasks.worktree(id),
+    secretsOf: (id) => secrets.values(projectOf(id)),
+  });
   tasks.subscribe({
     onEvent() {},
     onTask: (t) => void ((t.status === "merged" || t.status === "discarded") && previews.destroy(t.id)),
@@ -68,7 +76,7 @@ export function startServer(opts: ServerOptions) {
   const loopback = ["0.0.0.0", "::", ""].includes(opts.host) ? "127.0.0.1" : opts.host.includes(":") ? `[${opts.host}]` : opts.host;
   const github = new GitHub(db);
   const publisher = new Publisher(tasks, github);
-  const agentTools: AgentTools = new AgentTools(tasks, previews, publisher, (): string => `http://${loopback}:${previews.serverPort}`);
+  const agentTools: AgentTools = new AgentTools(tasks, previews, publisher, secrets, (): string => `http://${loopback}:${previews.serverPort}`);
   tasks.mcpServers = (id) => [agentTools.mcpServer(id)];
   tasks.agentEnv = () => github.agentEnv();
   const terminals = new TerminalManager((id) => (id === AGENT_SETUP ? homedir() : tasks.worktree(id)));
@@ -297,6 +305,19 @@ export function startServer(opts: ServerOptions) {
       tasks.setPreviewSetup(task.id, { attempt: 1, origin: req.headers.get("origin") ?? url.origin });
       return json(task);
     }
+    if ((m = path.match(/^\/api\/projects\/(\w+)\/secrets(?:\/(\w+))?$/))) {
+      const [, id, name] = m as [string, string, string | undefined];
+      tasks.project(id);
+      if (req.method === "GET" && !name) return json(secrets.list(id));
+      if (req.method === "POST" && name) {
+        secrets.set(id, { [secretName(name)]: body.value });
+        return json(secrets.list(id));
+      }
+      if (req.method === "DELETE" && name) {
+        secrets.remove(id, name);
+        return json(secrets.list(id));
+      }
+    }
     if ((m = path.match(/^\/api\/projects\/(\w+)\/branches$/)) && req.method === "GET") return json(await tasks.branches(m[1]!));
     if ((m = path.match(/^\/api\/projects\/(\w+)\/icon$/)) && req.method === "GET") {
       const file = tasks.projectIconFile(m[1]!);
@@ -417,6 +438,23 @@ export function startServer(opts: ServerOptions) {
           case "permission":
             tasks.answerPermission(id, String(body.requestId), body.optionId ? String(body.optionId) : null);
             return json({ ok: true });
+          case "secrets": {
+            const requestId = String(body.requestId);
+            if (body.values === null) {
+              tasks.answerSecrets(id, requestId, null);
+              return json({ ok: true });
+            }
+            const asked = new Set(tasks.pendingSecrets(id, requestId));
+            const given = Object.entries((body.values ?? {}) as Record<string, unknown>).filter(([, v]) => v !== "" && v !== undefined && v !== null);
+            const values: Record<string, string> = {};
+            for (const [name, value] of given) {
+              if (!asked.has(name)) throw new UserError(`The agent didn't ask for ${name}`);
+              values[name] = secretValue(name, value);
+            }
+            secrets.set(projectOf(id), values);
+            tasks.answerSecrets(id, requestId, Object.keys(values));
+            return json({ ok: true });
+          }
           case "revert":
             await tasks.revertFile(id, String(body.file));
             return json({ ok: true });

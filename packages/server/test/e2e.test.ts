@@ -565,6 +565,66 @@ test("agents share worktree files into the chat through ATAC's MCP server, and o
   await call("DELETE", `/api/tasks/${task.id}`);
 });
 
+test("agents ask for preview secrets in a form, and the values stay out of the chat, the agent, and the worktree", async () => {
+  const [project] = (await call("GET", "/api/projects")).body;
+  const task = (await call("POST", "/api/tasks", { projectId: project.id, agentId: "fake", prompt: "secrets", start: false })).body;
+  const events = async () => (await call("GET", `/api/tasks/${task.id}/events`)).body as any[];
+  const ask = async (args: unknown) => {
+    const before = (await events()).length;
+    await call("POST", `/api/tasks/${task.id}/prompt`, { text: `tool request_secrets ${JSON.stringify(args)}` });
+    return until(async () => (await events()).slice(before).find((e) => e.type === "secrets_request"));
+  };
+  const reply = async (requestId: string) =>
+    until(async () => {
+      const all = await events();
+      const at = all.findIndex((e) => e.type === "secrets_resolved" && e.requestId === requestId);
+      return at >= 0 ? all.slice(at).find((e) => e.update?.sessionUpdate === "agent_message_chunk")?.update.content.text : undefined;
+    });
+
+  const first = await ask({ reason: "Composer needs the license keys", secrets: [{ name: "GF_LICENSE_KEY", description: "From gravityforms.com" }, "ACF_LICENSE_KEY"] });
+  expect(first).toMatchObject({ reason: "Composer needs the license keys", secrets: [{ name: "GF_LICENSE_KEY", description: "From gravityforms.com", saved: false }, { name: "ACF_LICENSE_KEY", saved: false }] });
+  expect((await call("GET", `/api/tasks/${task.id}`)).body.status).toBe("waiting");
+  expect((await call("POST", `/api/tasks/${task.id}/permission`, { requestId: first.requestId, optionId: "allow" })).status).toBe(400);
+  const stray = await call("POST", `/api/tasks/${task.id}/secrets`, { requestId: first.requestId, values: { OTHER: "x" } });
+  expect(stray.body.error).toBe("The agent didn't ask for OTHER");
+
+  await call("POST", `/api/tasks/${task.id}/secrets`, { requestId: first.requestId, values: { GF_LICENSE_KEY: "gf-secret-123", ACF_LICENSE_KEY: "" } });
+  const text = await reply(first.requestId);
+  expect(text).toStartWith("Shared: The user saved GF_LICENSE_KEY. They left ACF_LICENSE_KEY empty");
+  expect((await call("GET", `/api/projects/${project.id}/secrets`)).body.map((x: any) => x.name)).toEqual(["GF_LICENSE_KEY"]);
+
+  const second = await ask({ secrets: [{ name: "GF_LICENSE_KEY" }] });
+  expect(second.secrets).toEqual([{ name: "GF_LICENSE_KEY", saved: true }]);
+  await call("POST", `/api/tasks/${task.id}/secrets`, { requestId: second.requestId, values: {} });
+  expect(await reply(second.requestId)).toContain("GF_LICENSE_KEY kept the value already saved.");
+
+  const declined = await ask({ secrets: ["EISMA_API_KEY"] });
+  await call("POST", `/api/tasks/${task.id}/secrets`, { requestId: declined.requestId, values: null });
+  expect(await reply(declined.requestId)).toStartWith("Shared: The user declined");
+  expect((await events()).find((e) => e.type === "secrets_resolved" && e.requestId === declined.requestId).provided).toBeNull();
+
+  for (const [name, error] of [
+    ["ATAC_PREVIEW_URL", "ATAC_PREVIEW_URL is reserved"],
+    ["has-dash", "has-dash isn't a valid environment variable name"],
+  ]) {
+    const before = (await events()).length;
+    await call("POST", `/api/tasks/${task.id}/prompt`, { text: `tool request_secrets ${JSON.stringify({ secrets: [name] })}` });
+    const answer = await until(async () => (await events()).slice(before).find((e) => e.update?.sessionUpdate === "agent_message_chunk")?.update.content.text);
+    expect(answer).toBe(`Failed: ${error}`);
+  }
+  expect((await call("POST", `/api/projects/${project.id}/secrets/PATH`, { value: "x" })).status).toBe(400);
+  expect((await call("POST", `/api/projects/${project.id}/secrets/STRIPE_KEY`, { value: "" })).status).toBe(400);
+  expect((await call("POST", `/api/projects/${project.id}/secrets/STRIPE_KEY`, { value: "sk_test" })).body.map((x: any) => x.name)).toEqual(["GF_LICENSE_KEY", "STRIPE_KEY"]);
+  expect((await call("DELETE", `/api/projects/${project.id}/secrets/STRIPE_KEY`)).body.map((x: any) => x.name)).toEqual(["GF_LICENSE_KEY"]);
+
+  const log = JSON.stringify(await events());
+  expect(log).not.toContain("gf-secret-123");
+  expect(log).not.toContain("sk_test");
+  expect(JSON.stringify((await call("GET", `/api/projects/${project.id}/secrets`)).body)).not.toContain("gf-secret-123");
+  await call("DELETE", `/api/projects/${project.id}/secrets/GF_LICENSE_KEY`);
+  await call("DELETE", `/api/tasks/${task.id}`);
+});
+
 test("dictation keeps keys on the server and sends clips to the chosen provider", async () => {
   const seen: { auth: string | null; model: unknown; language: unknown; prompt: unknown; bytes: number }[] = [];
   const fake = Bun.serve({
