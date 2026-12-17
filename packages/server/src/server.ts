@@ -190,7 +190,7 @@ export function startServer(opts: ServerOptions) {
       if (req.method === "POST" && action === "probe") return json(await agents.probe(id));
       if (req.method === "POST" && action === "setup") {
         const agent = agents.get(id);
-        return json({ scope: AGENT_SETUP, terminal: terminals.create(AGENT_SETUP, false, { name: agent.name, command: agents.setupCommand(id) }) });
+        return json({ scope: AGENT_SETUP, terminal: terminals.create(AGENT_SETUP, false, { name: agent.name, command: agents.setupCommand(id, browserIsRemote(req, url)) }) });
       }
       if (req.method === "POST" && action === "refresh") {
         agents.refresh();
@@ -667,3 +667,7 @@ export function startServer(opts: ServerOptions) {
 function send(ws: ServerWebSocket<WsData>, msg: ServerMessage) {
   ws.send(JSON.stringify(msg));
 }
+
+/** Behind Tailscale or a reverse proxy the request comes from localhost, but the browser's Origin keeps the name the user typed. */
+const browserIsRemote = (req: Request, url: URL) =>
+  !/^(localhost|.+\.localhost|127(\.\d+){3}|\[::1\])$/i.test(new URL(req.headers.get("origin") ?? url.origin).hostname);

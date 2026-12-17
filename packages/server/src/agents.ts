@@ -43,17 +43,27 @@ type PresetDef = {
   install: string;
   installLine?: string;
   loginLine?: string;
+  /** Signs in when the browser is on another machine, for CLIs whose default sign-in waits for the browser on a localhost callback or opens a browser on the server. */
+  remoteLoginLine?: string;
 };
 
-/**
- * Uses npm, or Bun where there is no Node, such as the Mac app's bundled server; Bun's global bin is added to PATH for the sign-in. install.sh sets NPM_CONFIG_PREFIX to a folder
- * ATAC's user owns, so this works without root even when Node came from the system.
- */
+/** Falls back to ~/.local when npm's global folder isn't writable because Debian and Ubuntu login shells put ~/.local/bin on PATH. */
 const npmInstallUnlessPresent = (bin: string, pkg: string) =>
-  `command -v ${bin} >/dev/null || if command -v npm >/dev/null; then npm install -g ${pkg}; elif command -v bun >/dev/null; then bun add -g ${pkg} && export PATH="$HOME/.bun/bin:$PATH"; else echo "Install Node.js to set up this agent"; false; fi`;
+  `command -v ${bin} >/dev/null || if command -v npm >/dev/null; then ` +
+  `atac_prefix="$(npm prefix -g)"; atac_dir="$atac_prefix/lib/node_modules"; while [ ! -e "$atac_dir" ]; do atac_dir="$(dirname "$atac_dir")"; done; ` +
+  `[ -w "$atac_dir" ] || atac_prefix="$HOME/.local"; npm install -g --prefix "$atac_prefix" ${pkg} && export PATH="$atac_prefix/bin:$PATH"; ` +
+  `elif command -v bun >/dev/null; then bun add -g ${pkg} && export PATH="$HOME/.bun/bin:$PATH"; else echo "Install Node.js to set up this agent"; false; fi`;
 
-/** Where installers put CLIs that the server's PATH may not include. */
-const extraBins = () => [join(homedir(), ".local/bin"), join(homedir(), ".bun/bin")].join(":");
+export function agentBinDirs(): string[] {
+  const { NPM_CONFIG_PREFIX, ATAC_HOME } = process.env;
+  return [
+    join(homedir(), ".local/bin"),
+    join(homedir(), ".bun/bin"),
+    join(homedir(), ".npm-global/bin"),
+    ...(NPM_CONFIG_PREFIX ? [join(NPM_CONFIG_PREFIX, "bin")] : []),
+    ...(ATAC_HOME ? [join(ATAC_HOME, "agents/bin")] : []),
+  ];
+}
 
 const PRESETS: PresetDef[] = [
   {
@@ -74,6 +84,7 @@ const PRESETS: PresetDef[] = [
     install: "Run `codex login` once on this server, or set OPENAI_API_KEY.",
     installLine: npmInstallUnlessPresent("codex", "@openai/codex"),
     loginLine: "codex login",
+    remoteLoginLine: "codex login --device-auth",
   },
   {
     id: "grok",
@@ -96,6 +107,7 @@ const PRESETS: PresetDef[] = [
     install: "Run `gemini` once on this server to sign in, or set GEMINI_API_KEY.",
     installLine: npmInstallUnlessPresent("gemini", "@google/gemini-cli@0.73.0"),
     loginLine: "gemini",
+    remoteLoginLine: "NO_BROWSER=true gemini",
   },
   {
     id: "copilot",
@@ -131,7 +143,10 @@ const PRESETS: PresetDef[] = [
   },
 ];
 
-const setupLine = (def: PresetDef) => (def.installLine && def.loginLine ? `${def.installLine} && ${def.loginLine}` : null);
+const setupLine = (def: PresetDef, remote = false) => {
+  const login = (remote && def.remoteLoginLine) || def.loginLine;
+  return def.installLine && login ? `${def.installLine} && ${login}` : null;
+};
 
 export function presetInstallLine(id: string): string {
   const def = PRESETS.find((p) => p.id === id);
@@ -141,7 +156,7 @@ export function presetInstallLine(id: string): string {
 
 function resolvePreset(def: PresetDef): { command: string[] | null; installed: boolean } {
   if (def.bundled) return { command: def.bundled(), installed: true };
-  const bin = def.bin && (Bun.which(def.bin) ? def.bin : Bun.which(def.bin, { PATH: extraBins() }));
+  const bin = def.bin && (Bun.which(def.bin) ? def.bin : Bun.which(def.bin, { PATH: agentBinDirs().join(":") }));
   if (bin) return { command: [bin, ...(def.args ?? [])], installed: true };
   if (def.npx) return { command: ["npx", "-y", def.npx, ...(def.args ?? [])], installed: false };
   return { command: null, installed: false };
@@ -202,10 +217,9 @@ export class AgentStore {
     return { id, name: agent.name, command: agent.command };
   }
 
-  /** The shell line that installs and signs in to this agent's CLI. */
-  setupCommand(id: string): string {
+  setupCommand(id: string, remote: boolean): string {
     const def = PRESETS.find((p) => p.id === this.get(id).preset);
-    const line = def && setupLine(def);
+    const line = def && setupLine(def, remote);
     if (!line) throw new UserError("Set this agent up from a terminal on the server");
     return line;
   }

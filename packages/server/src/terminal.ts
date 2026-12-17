@@ -1,6 +1,7 @@
 import type { TerminalInfo, TerminalServerMessage } from "@atac/shared";
 import type { Subprocess } from "bun";
 import { randomBytes } from "node:crypto";
+import { agentBinDirs } from "./agents.ts";
 import { UserError } from "./errors.ts";
 
 const SCROLLBACK_BYTES = 256 * 1024;
@@ -183,6 +184,7 @@ function concat(chunks: Uint8Array[], bytes: number) {
 
 const shellEnv = () => ({
   ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("ATAC_"))),
+  PATH: [...new Set([...(process.env.PATH ?? "").split(":").filter(Boolean), ...agentBinDirs()])].join(":"),
   TERM: "xterm-256color",
   COLORTERM: "truecolor",
 });

@@ -1,0 +1,78 @@
+import { afterAll, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AgentStore, presetInstallLine } from "../src/agents.ts";
+import { openDb } from "../src/db.ts";
+
+const root = mkdtempSync(join(tmpdir(), "atac-agents-"));
+afterAll(() => {
+  chmodSync(join(root, "readonly"), 0o755);
+  rmSync(root, { recursive: true, force: true });
+});
+
+const tools = join(root, "tools");
+mkdirSync(tools);
+const fakeInstall = (dir: string) => `mkdir -p "${dir}" && printf '#!/bin/sh\\n' >"${dir}/codex" && chmod +x "${dir}/codex"`;
+const fakeNpm = `#!/bin/sh
+if [ "$1" = prefix ]; then echo "$FAKE_PREFIX"; exit; fi
+[ "$1 $2 $3" = "install -g --prefix" ] || exit 2
+${fakeInstall("$4/bin")}`;
+const fakeBun = `#!/bin/sh\n${fakeInstall("$HOME/.bun/bin")}`;
+mkdirSync(join(tools, "npm"));
+mkdirSync(join(tools, "bun"));
+writeFileSync(join(tools, "npm/npm"), fakeNpm, { mode: 0o755 });
+writeFileSync(join(tools, "bun/bun"), fakeBun, { mode: 0o755 });
+mkdirSync(join(tools, "coreutils-only"));
+for (const cmd of ["sh", "mkdir", "chmod", "dirname"]) symlinkSync(Bun.which(cmd)!, join(tools, "coreutils-only", cmd));
+mkdirSync(join(root, "readonly"));
+chmodSync(join(root, "readonly"), 0o555);
+
+function setup(name: string, opts: { prefix?: string; tools: string[] }) {
+  const home = join(root, name);
+  mkdirSync(home);
+  const proc = Bun.spawnSync([Bun.which("bash")!, "-c", `${presetInstallLine("codex")} && command -v codex`], {
+    env: { HOME: home, FAKE_PREFIX: opts.prefix ?? "", PATH: [...opts.tools, "coreutils-only"].map((t) => join(tools, t)).join(":") },
+  });
+  return { home, exitCode: proc.exitCode, found: proc.stdout.toString().trim(), stderr: proc.stderr.toString() };
+}
+
+test("installs into npm's global folder when it is writable, and puts its bin on PATH", () => {
+  const prefix = join(root, "npm-prefix");
+  const r = setup("writable", { prefix, tools: ["npm"] });
+  expect(r.stderr).toBe("");
+  expect(r.found).toBe(join(prefix, "bin/codex"));
+});
+
+test.skipIf(process.getuid?.() === 0)("installs into ~/.local when npm's global folder isn't writable", () => {
+  const r = setup("readonly-home", { prefix: join(root, "readonly/usr"), tools: ["npm"] });
+  expect(r.found).toBe(join(r.home, ".local/bin/codex"));
+  expect(existsSync(join(root, "readonly/usr"))).toBe(false);
+});
+
+test("uses bun when there is no npm", () => {
+  const r = setup("bun-only", { tools: ["bun"] });
+  expect(r.found).toBe(join(r.home, ".bun/bin/codex"));
+});
+
+test("skips the install when the CLI is already on PATH", () => {
+  mkdirSync(join(tools, "present"));
+  writeFileSync(join(tools, "present/codex"), "#!/bin/sh\n", { mode: 0o755 });
+  const r = setup("present", { prefix: join(root, "unused"), tools: ["npm", "present"] });
+  expect(r.found).toBe(join(tools, "present/codex"));
+  expect(existsSync(join(root, "unused"))).toBe(false);
+});
+
+test("says to install Node.js when there is neither npm nor bun", () => {
+  const r = setup("neither", { tools: [] });
+  expect(r.exitCode).not.toBe(0);
+});
+
+test("signs in to Codex and Gemini without a localhost callback or a browser on the server when the user's browser is elsewhere", () => {
+  const store = new AgentStore(openDb(join(root, "state.db")), join(root, "probe"));
+  for (const preset of ["codex", "gemini", "copilot"]) store.add({ preset });
+  const login = (id: string, remote: boolean) => store.setupCommand(id, remote).split(" && ").at(-1);
+  expect([login("codex", false), login("codex", true)]).toEqual(["codex login", "codex login --device-auth"]);
+  expect([login("gemini", false), login("gemini", true)]).toEqual(["gemini", "NO_BROWSER=true gemini"]);
+  expect(login("copilot", true)).toBe("copilot");
+});
