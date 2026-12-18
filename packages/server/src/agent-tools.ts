@@ -16,6 +16,15 @@ const clamp = (v: unknown, min: number, max: number, fallback: number) => {
   return Number.isFinite(n) && v !== undefined && v !== null ? Math.min(max, Math.max(min, n)) : fallback;
 };
 
+const NOT_RUNNING = "The preview isn't running. Start it with start_preview, or, if the project has no preview config yet, ask the user to set one up.";
+const MAX_TEXT = 40_000;
+
+function previewPath(v: unknown): string {
+  const path = typeof v === "string" && v ? v : "/";
+  if (!path.startsWith("/") || path.startsWith("//") || /[\s\\]/.test(path)) throw new UserError("path must be a path on the preview, such as /login");
+  return path;
+}
+
 const caption = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 500) : undefined);
 
 export class AgentTools {
@@ -55,7 +64,10 @@ export class AgentTools {
     if (!worktree) return Response.json({ error: "This task is closed" }, { status: 400 });
     const body = ((await req.json().catch(() => ({}))) ?? {}) as Record<string, unknown>;
     if (tool === "screenshot") return Response.json(await this.screenshot(taskId, worktree, body));
-    if (tool === "start-preview") return Response.json(await this.startPreview(taskId));
+    if (tool === "start-preview") return Response.json(await this.startPreview(taskId, false));
+    if (tool === "restart-preview") return Response.json(await this.startPreview(taskId, true));
+    if (tool === "preview-logs") return Response.json(await this.previewLogs(taskId, body));
+    if (tool === "fetch-preview") return Response.json(await this.fetchPreview(taskId, body));
     if (tool === "share") return Response.json(await this.share(taskId, worktree, body));
     if (tool === "request-secrets") return Response.json(await this.requestSecrets(taskId, body));
     if (tool === "push") {
@@ -84,15 +96,17 @@ export class AgentTools {
     return Response.json({ error: "Not found" }, { status: 404 });
   }
 
-  private async startPreview(taskId: string) {
+  private async startPreview(taskId: string, restart: boolean) {
     const current = await this.previews.get(taskId);
     if (current.status === "unavailable") throw new UserError(current.error ?? "Docker isn't available on the ATAC host");
     if (current.status === "unconfigured")
       throw new UserError("This project has no preview config yet. Add an x-atac.preview block to .atac/compose.yaml or the project's compose.yaml, then try again.");
-    if (current.status === "running") return { text: `The preview is already running. Take screenshots with screenshot_preview.` };
-    if (current.status !== "starting") {
+    if (current.status === "running" && !restart)
+      return { text: `The preview is already running. Take screenshots with screenshot_preview, or use restart_preview to rebuild it with your changes.` };
+    if (restart || current.status !== "starting") {
       if (!(await this.tasks.requestPreviewStart(taskId))) return { text: "The user declined starting the preview." };
-      await this.previews.startForAgent(taskId, new URL(this.baseUrl()));
+      const fallback = new URL(this.baseUrl());
+      await (restart ? this.previews.restartForAgent(taskId, fallback) : this.previews.startForAgent(taskId, fallback));
     }
     const done = await this.previews.settled(taskId);
     if (done.status === "running") return { text: "The preview is running. Take screenshots with screenshot_preview; the user can open it from the Preview tab." };
@@ -123,36 +137,68 @@ export class AgentTools {
         kept.length ? `${kept.join(", ")} kept the value already saved.` : "",
         skipped.length ? `They left ${skipped.join(", ")} empty, so the preview won't have them.` : "",
         "You never see the values. ATAC passes the project's secrets to every docker compose command it runs for the preview, so ${NAME} in the Compose file and build args works, and sets them in every service's environment.",
-        running ? "The preview is running with its old environment: ask the user to stop and start it from the Preview tab." : "",
+        running ? "The preview is still running with its old environment. Restart it with restart_preview." : "",
       ]
         .filter(Boolean)
         .join(" "),
     };
   }
 
+  private async previewLogs(taskId: string, body: Record<string, unknown>) {
+    const services = this.previews.services(taskId);
+    if (!services) throw new UserError("This task's preview hasn't been started yet, so it has no logs. Start it with start_preview.");
+    const service = typeof body.service === "string" && body.service ? body.service : undefined;
+    if (service && !services.includes(service)) throw new UserError(`service must be one of ${services.join(", ")}`);
+    const log = await this.previews.logs(taskId, { service, tail: clamp(body.lines, 1, 2000, 200) });
+    return { text: log.trim() ? (log.length > MAX_TEXT ? `(cut to the last ${MAX_TEXT} characters)\n${log.slice(-MAX_TEXT)}` : log) : "The preview has no logs yet." };
+  }
+
+  private async fetchPreview(taskId: string, body: Record<string, unknown>) {
+    const path = previewPath(body.path);
+    const method = typeof body.method === "string" && body.method ? body.method.toUpperCase() : "GET";
+    if (!/^[A-Z]{3,10}$/.test(method)) throw new UserError("method must be an HTTP method, such as GET or POST");
+    const headers: Record<string, string> = {};
+    if (body.headers && typeof body.headers === "object")
+      for (const [k, v] of Object.entries(body.headers as Record<string, unknown>)) if (typeof v === "string") headers[k] = v;
+    const sent = typeof body.body === "string" && !["GET", "HEAD"].includes(method) ? body.body : undefined;
+    if (!this.previews.signedIn(taskId)) throw new UserError(NOT_RUNNING);
+    const { url, res, redact } = await this.previews.fetchAsUser(taskId, { method, path, headers, body: sent });
+    const type = res.headers.get("content-type") ?? "";
+    const textual = !type || /^text\/|json|xml|javascript|css|x-www-form-urlencoded/i.test(type);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    let text = textual ? redact(new TextDecoder().decode(bytes)) : `(${bytes.length} bytes of ${type})`;
+    if (text.length > MAX_TEXT) text = `${text.slice(0, MAX_TEXT)}\n(cut after ${MAX_TEXT} of ${text.length} characters)`;
+    const shown = [...res.headers].filter(([k]) => k !== "set-cookie").map(([k, v]) => `${k}: ${redact(v)}`);
+    const cookies = res.headers.getSetCookie().map((c) => `set-cookie: ${redact(c)}`);
+    return { text: `${method} ${url}\nHTTP ${res.status} ${res.statusText}\n${[...shown, ...cookies].join("\n")}\n\n${text}` };
+  }
+
   private async screenshot(taskId: string, worktree: string, body: Record<string, unknown>) {
-    const path = typeof body.path === "string" && body.path ? body.path : "/";
-    if (!path.startsWith("/") || path.startsWith("//") || /[\s\\]/.test(path)) throw new UserError("path must be a path on the preview, such as /login");
+    const path = previewPath(body.path);
     const target = this.previews.internalTarget(taskId);
-    if (!target)
-      throw new UserError(
-        "The preview isn't running. Start it with start_preview, or, if the project has no preview config yet, ask the user to set one up.",
-      );
+    const signedIn = this.previews.signedIn(taskId);
+    if (!target || !signedIn) throw new UserError(NOT_RUNNING);
     const width = clamp(body.width, 320, 2560, 1280);
     const height = clamp(body.height, 320, 4000, 800);
-    const bytes = await captureScreenshot({
-      local: target.local + path,
-      container: target.container && { network: target.container.network, url: target.container.url + path },
-      width,
-      height,
-    });
+    const viaPublic = body.public === true;
+    const publicUrl = new URL(path, signedIn.url).href;
+    const shot = await captureScreenshot(
+      viaPublic
+        ? { local: publicUrl, container: { network: "host", url: publicUrl }, width, height, cookie: signedIn.cookie }
+        : { local: target.local + path, container: target.container && { network: target.container.network, url: target.container.url + path }, width, height },
+    );
     const slug = path.replace(/[?#].*$/, "").replace(/[^\w]+/g, "-").replace(/^-|-$/g, "") || "home";
-    const saved = await saveUpload(worktree, `screenshot-${slug}-${width}x${height}.png`, bytes, "image/png");
+    const saved = await saveUpload(worktree, `screenshot-${slug}-${width}x${height}.png`, shot.png, "image/png");
     const shared = body.share !== false;
     if (shared) this.tasks.media(taskId, { source: "screenshot", caption: caption(body.caption) ?? `${path} at ${width}×${height}`, attachments: [attachment(saved)] });
+    const section = (title: string, lines: string[]) => (lines.length ? `\n\n${title}:\n${lines.map((l) => `- ${l}`).join("\n")}` : "");
     return {
-      image: { data: Buffer.from(bytes).toString("base64"), mimeType: "image/png" },
-      text: `Screenshot of ${path} at ${width}x${height}, saved to ${saved.path}.${shared ? " The user sees it in the chat." : ""}`,
+      image: { data: Buffer.from(shot.png).toString("base64"), mimeType: "image/png" },
+      text:
+        `Screenshot of ${path} at ${width}x${height}, saved to ${saved.path}.${shared ? " The user sees it in the chat." : ""}` +
+        (shot.console.length || shot.failedRequests.length
+          ? section("Console errors and warnings", shot.console) + section("Failed or blocked requests", shot.failedRequests)
+          : " No console errors and no failed requests."),
     };
   }
 

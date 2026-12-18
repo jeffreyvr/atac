@@ -17,6 +17,7 @@ import { handleUpload, serveUpload } from "./uploads.ts";
 import { GitError } from "./git.ts";
 import { SETUP_LABEL, SETUP_PROMPT, SETUP_TITLE, watchPreviewSetup } from "./preview-setup.ts";
 import { PreviewError, PreviewManager, previewSocket, type PreviewWsData } from "./previews.ts";
+import { checkSecrets } from "./secret-checks.ts";
 import { SecretStore, secretName, secretValue } from "./secrets.ts";
 import { McpTokens, RemoteMcp } from "./remote-mcp.ts";
 import { Push } from "./push.ts";
@@ -62,12 +63,14 @@ export function startServer(opts: ServerOptions) {
   const agents = new AgentStore(db, join(opts.dataDir, "probe"), opts.agents ?? agentsFromEnv());
   const tasks = new TaskManager(db, opts.dataDir, agents);
   const secrets = new SecretStore(db);
+  const github = new GitHub(db);
   const projectOf = (taskId: string) => tasks.getTask(taskId).projectId;
   const previews = new PreviewManager(opts.dataDir, {
     domain: opts.previewDomain,
     host: opts.host,
+    httpsOrigin: !!opts.origins?.[0]?.startsWith("https:"),
     worktreeOf: (id) => tasks.worktree(id),
-    secretsOf: (id) => secrets.values(projectOf(id)),
+    secretsOf: (id) => secrets.previewValues(projectOf(id), () => github.token()),
   });
   tasks.subscribe({
     onEvent() {},
@@ -75,7 +78,6 @@ export function startServer(opts: ServerOptions) {
   });
   watchPreviewSetup(tasks, previews);
   const loopback = ["0.0.0.0", "::", ""].includes(opts.host) ? "127.0.0.1" : opts.host.includes(":") ? `[${opts.host}]` : opts.host;
-  const github = new GitHub(db);
   const publisher = new Publisher(tasks, github);
   const agentTools: AgentTools = new AgentTools(tasks, previews, publisher, secrets, (): string => `http://${loopback}:${previews.serverPort}`);
   tasks.mcpServers = (id) => [agentTools.mcpServer(id)];
@@ -312,12 +314,21 @@ export function startServer(opts: ServerOptions) {
       tasks.setPreviewSetup(task.id, { attempt: 1, origin: req.headers.get("origin") ?? url.origin });
       return json(task);
     }
+    if ((m = path.match(/^\/api\/projects\/(\w+)\/preview-github$/))) {
+      const id = m[1]!;
+      tasks.project(id);
+      if (req.method === "POST") secrets.setSharesGitHub(id, body.on === true);
+      const account = await github.account();
+      return json({ on: secrets.sharesGitHub(id), login: account?.login ?? null, overriddenBySecret: secrets.list(id).some((s) => s.name === "GH_TOKEN") });
+    }
     if ((m = path.match(/^\/api\/projects\/(\w+)\/secrets(?:\/(\w+))?$/))) {
       const [, id, name] = m as [string, string, string | undefined];
       tasks.project(id);
       if (req.method === "GET" && !name) return json(secrets.list(id));
       if (req.method === "POST" && name) {
-        secrets.set(id, { [secretName(name)]: body.value });
+        const entry = { [secretName(name)]: secretValue(name, body.value) };
+        await checkSecrets(entry, [tasks.project(id).path], github.fetch);
+        secrets.set(id, entry);
         return json(secrets.list(id));
       }
       if (req.method === "DELETE" && name) {
@@ -471,6 +482,7 @@ export function startServer(opts: ServerOptions) {
               if (!asked.has(name)) throw new UserError(`The agent didn't ask for ${name}`);
               values[name] = secretValue(name, value);
             }
+            await checkSecrets(values, [tasks.worktree(id), tasks.project(projectOf(id)).path].filter((d): d is string => !!d), github.fetch);
             secrets.set(projectOf(id), values);
             tasks.answerSecrets(id, requestId, Object.keys(values));
             return json({ ok: true });

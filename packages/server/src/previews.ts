@@ -74,7 +74,27 @@ export function redact(text: string, secrets: Record<string, string>): string {
 export type PreviewWsData = { kind: "preview"; upstream: WebSocket; early: (string | ArrayBuffer)[]; closed: boolean };
 
 /** What `proxy` needs from the server that received the request, to hand a WebSocket request over. */
-type Upgrader = { upgrade(req: Request, options: { data: PreviewWsData; headers?: Record<string, string> }): boolean };
+type Upgrader = {
+  upgrade(req: Request, options: { data: PreviewWsData; headers?: Record<string, string> }): boolean;
+  requestIP(req: Request): { address: string } | null;
+};
+
+const isLocalHost = (host: string) => /^(localhost|.+\.localhost|127(\.\d+){3}|\[::1\])(:\d+)?$/i.test(host);
+const LOCAL_PROXY_PEER = { upgrade: () => false, requestIP: () => ({ address: "127.0.0.1" }) };
+const LOOPBACK_IP = /^(127\.\d+\.\d+\.\d+|::1|::ffff:127\.\d+\.\d+\.\d+)$/;
+const firstValue = (v: string | null) => v?.split(",")[0]?.trim() || null;
+
+export function publicOrigin(req: Request, peer: string | undefined, httpsOrigin: boolean): { proto: string; host: string; port: string } {
+  const url = new URL(req.url);
+  const trusted = !!peer && LOOPBACK_IP.test(peer);
+  const forwarded = (name: string) => (trusted ? firstValue(req.headers.get(name)) : null);
+  const host = forwarded("x-forwarded-host") ?? url.host;
+  const proto =
+    forwarded("x-forwarded-proto")?.toLowerCase() ??
+    (trusted && httpsOrigin && !isLocalHost(host) ? "https" : url.protocol.slice(0, -1));
+  const port = forwarded("x-forwarded-port") ?? (new URL(`${proto}://${host}`).port || (proto === "https" ? "443" : "80"));
+  return { proto, host, port };
+}
 
 const UPSTREAM_CONNECT_MS = 10_000;
 /** Headers the proxy's own WebSocket handshake sets: forwarding the browser's would break it. */
@@ -124,6 +144,14 @@ function connectUpstream(url: string, headers: Headers, protocols: string[]): Pr
   });
 }
 
+function composeVars(url: string | null): Record<string, string> {
+  return {
+    ATAC_UID: String(process.getuid?.() ?? 1000),
+    ATAC_GID: String(process.getgid?.() ?? 1000),
+    ...(url && { ATAC_PREVIEW_URL: url }),
+  };
+}
+
 export class PreviewManager {
   private states = new Map<string, State>();
   private tokens = new Map<string, string>();
@@ -137,8 +165,9 @@ export class PreviewManager {
     private opts: {
       domain?: string;
       host: string;
+      httpsOrigin?: boolean;
       worktreeOf(taskId: string): string | null;
-      secretsOf(taskId: string): Record<string, string>;
+      secretsOf(taskId: string): Promise<Record<string, string>>;
     },
   ) {
     const suffix = ["atac.localhost", "localhost", opts.domain].filter(Boolean).map((d) => d!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
@@ -260,6 +289,11 @@ export class PreviewManager {
     return this.get(taskId);
   }
 
+  async restartForAgent(taskId: string, fallback: URL): Promise<Preview> {
+    await this.stop(taskId);
+    return this.startForAgent(taskId, fallback);
+  }
+
   async settled(taskId: string): Promise<Preview> {
     await this.states.get(taskId)?.booting;
     return this.get(taskId);
@@ -300,7 +334,7 @@ export class PreviewManager {
     this.appendLog(s, `$ docker compose ${args.join(" ")}\n`);
     // Secrets reach Compose only through its environment, for ${NAME} in the file and for the services below, so their
     // values are never written to disk. Compose doesn't print them, but a failing command might, so the log hides them.
-    const r = await run(cmd, worktree, secrets);
+    const r = await run(cmd, worktree, { ...secrets, ...composeVars(s.url) });
     r.out = redact(r.out, secrets);
     this.appendLog(s, r.out);
     if (r.code !== 0) throw new PreviewError(`docker compose ${args[0]} failed. See the preview logs.`);
@@ -308,15 +342,15 @@ export class PreviewManager {
   }
 
   private async boot(taskId: string, worktree: string, config: PreviewConfig, s: State) {
-    const secrets = this.opts.secretsOf(taskId);
+    const secrets = await this.opts.secretsOf(taskId);
     // Only the names go in the file; Compose reads each value from its own environment.
-    const secretLines = Object.keys(secrets).map((k) => `      ${k}: ${JSON.stringify(`\${${k}}`)}`);
+    const envLines = [...Object.keys(secrets).map((k) => `      ${k}: ${JSON.stringify(`\${${k}}`)}`), `      ATAC_PREVIEW_URL: ${JSON.stringify(s.url)}`];
     const lines = ["services:"];
     for (const name of config.services) {
       lines.push(`  ${JSON.stringify(name)}:`, "    container_name: !reset null");
-      if (name === config.service)
-        lines.push("    ports: !override", `      - ${JSON.stringify(`127.0.0.1::${config.port}`)}`, "    environment:", ...secretLines, `      ATAC_PREVIEW_URL: ${JSON.stringify(s.url)}`);
-      else lines.push("    ports: !reset []", ...(secretLines.length ? ["    environment:", ...secretLines] : []));
+      if (name === config.service) lines.push("    ports: !override", `      - ${JSON.stringify(`127.0.0.1::${config.port}`)}`);
+      else lines.push("    ports: !reset []");
+      lines.push("    environment:", ...envLines);
     }
     mkdirSync(this.dir(taskId), { recursive: true });
     writeFileSync(join(this.dir(taskId), "override.yaml"), lines.join("\n") + "\n");
@@ -361,9 +395,11 @@ export class PreviewManager {
     const s = this.states.get(taskId);
     if (!s) return;
     s.status = "stopped";
-    s.error = null;
+    await s.booting;
     const r = await run(["docker", "compose", "-p", project(taskId), "down"]);
     this.appendLog(s, `$ docker compose down\n${r.out}`);
+    s.status = "stopped";
+    s.error = null;
     this.save(taskId, s);
   }
 
@@ -379,11 +415,45 @@ export class PreviewManager {
     rmSync(this.dir(taskId), { recursive: true, force: true });
   }
 
-  async logs(taskId: string): Promise<string> {
+  async logs(taskId: string, opts: { service?: string; tail?: number } = {}): Promise<string> {
     const s = this.states.get(taskId);
     if (!s) return "";
-    const r = await run(["docker", "compose", "-p", project(taskId), "logs", "--no-color", "--tail", "200"]);
-    return `${s.log}${r.out.trim() ? `\n--- container logs ---\n${redact(r.out, this.opts.secretsOf(taskId))}` : ""}`;
+    const r = await run(["docker", "compose", "-p", project(taskId), "logs", "--no-color", "--timestamps", "--tail", String(opts.tail ?? 200), ...(opts.service ? [opts.service] : [])]);
+    return `${s.log}${r.out.trim() ? `\n--- container logs ---\n${redact(r.out, await this.opts.secretsOf(taskId))}` : ""}`;
+  }
+
+  services(taskId: string): string[] | null {
+    const worktree = this.opts.worktreeOf(taskId);
+    if (!this.states.has(taskId) || !worktree) return null;
+    try {
+      return readPreviewConfig(worktree)?.services ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  signedIn(taskId: string): { url: string; cookie: { name: string; value: string } } | null {
+    const s = this.states.get(taskId);
+    if (s?.status !== "running" || !s.url) return null;
+    let token = this.tokens.get(taskId);
+    if (!token) this.tokens.set(taskId, (token = randomToken()));
+    return { url: s.url, cookie: { name: `atac_preview_${taskId}`, value: token } };
+  }
+
+  async fetchAsUser(taskId: string, input: { method: string; path: string; headers: Record<string, string>; body?: string }) {
+    const target = this.signedIn(taskId);
+    if (!target) throw new PreviewError("The preview isn't running");
+    const url = new URL(input.path, target.url);
+    const headers = new Headers(input.headers);
+    for (const name of ["host", "x-forwarded-proto", "x-forwarded-host", "x-forwarded-port"]) headers.delete(name);
+    headers.set("host", url.host);
+    headers.set("x-forwarded-proto", url.protocol.slice(0, -1));
+    headers.set("x-forwarded-host", url.host);
+    headers.set("cookie", [headers.get("cookie"), `${target.cookie.name}=${target.cookie.value}`].filter(Boolean).join("; "));
+    const req = new Request(url, { method: input.method, headers, body: input.body });
+    const res = await this.proxy(req, taskId, LOCAL_PROXY_PEER);
+    const secrets = await this.opts.secretsOf(taskId);
+    return { url: url.href, res, redact: (text: string) => redact(text, secrets) };
   }
 
   openUrl(taskId: string): string {
@@ -399,6 +469,7 @@ export class PreviewManager {
   async proxy(req: Request, taskId: string, server: Upgrader): Promise<Response> {
     const url = new URL(req.url);
     const cookieName = `atac_preview_${taskId}`;
+    const origin = publicOrigin(req, server.requestIP(req)?.address, !!this.opts.httpsOrigin);
 
     if (url.pathname === "/__atac/login") {
       const entry = this.codes.get(url.searchParams.get("code") ?? "");
@@ -407,7 +478,7 @@ export class PreviewManager {
         return page(401, "This link has expired", "Open the preview again from ATAC.");
       let token = this.tokens.get(taskId);
       if (!token) this.tokens.set(taskId, (token = randomToken()));
-      const https = url.protocol === "https:";
+      const https = origin.proto === "https";
       const headers = new Headers({ location: "/" });
       headers.append("set-cookie", `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400${https ? "; Secure" : ""}`);
       // When the preview is on another site than ATAC (such as <task>.localhost next to localhost), its frame in the
@@ -430,8 +501,9 @@ export class PreviewManager {
     const kept = cookies.filter((c) => !c.startsWith(`${SESSION_COOKIE}=`) && !c.startsWith("atac_preview_"));
     if (kept.length) headers.set("cookie", kept.join("; "));
     else headers.delete("cookie");
-    headers.set("x-forwarded-proto", url.protocol.slice(0, -1));
-    headers.set("x-forwarded-host", url.host);
+    headers.set("x-forwarded-proto", origin.proto);
+    headers.set("x-forwarded-host", origin.host);
+    headers.set("x-forwarded-port", origin.port);
 
     if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
       const protocols = (req.headers.get("sec-websocket-protocol") ?? "").split(",").map((p) => p.trim()).filter(Boolean);

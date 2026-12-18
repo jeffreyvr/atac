@@ -3,6 +3,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { git } from "../src/git.ts";
+import { captureVia } from "../src/screenshot.ts";
 import { startServer } from "../src/server.ts";
 
 const hasDocker = Bun.spawnSync(["docker", "compose", "version"]).exitCode === 0 && Bun.spawnSync(["docker", "info"]).exitCode === 0;
@@ -15,6 +16,19 @@ describe.skipIf(!hasDocker)("previews", () => {
   writeFileSync(join(repo, "www/cgi-bin/cookies"), '#!/bin/sh\necho "Content-Type: text/plain"\necho\necho "cookies=$HTTP_COOKIE"\n');
   chmodSync(join(repo, "www/cgi-bin/cookies"), 0o755);
   writeFileSync(
+    join(repo, "www/cgi-bin/assets"),
+    `#!/bin/sh
+echo "Content-Type: text/html"
+echo
+base="$HTTP_X_FORWARDED_PROTO://$HTTP_X_FORWARDED_HOST"
+echo "<!doctype html><title>assets</title><link rel=stylesheet href=$base/app.css><script src=$base/app.js></script>"
+echo "<p>proto=$HTTP_X_FORWARDED_PROTO host=$HTTP_X_FORWARDED_HOST port=$HTTP_X_FORWARDED_PORT"
+`,
+  );
+  chmodSync(join(repo, "www/cgi-bin/assets"), 0o755);
+  writeFileSync(join(repo, "www/app.js"), 'console.warn("app.js ran from " + document.currentScript.src.split(":")[0]);\n');
+  writeFileSync(join(repo, "www/app.css"), "p { color: red }\n");
+  writeFileSync(
     join(repo, "compose.yaml"),
     `services:
   web:
@@ -25,7 +39,7 @@ describe.skipIf(!hasDocker)("previews", () => {
     ports: ["8000:8000"]
   cache:
     image: busybox
-    command: ["sleep", "3600"]
+    command: ["sh", "-c", "echo cache is ready && exec sleep 3600"]
     ports: ["16379:6379"]
 x-atac:
   preview:
@@ -93,6 +107,9 @@ x-atac:
     cookie = (await fetch(`${base}/auth/local?token=t`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0]!;
     const project = (await call("POST", "/api/projects", { path: repo })).body;
     await call("POST", `/api/projects/${project.id}/secrets/LICENSE_KEY`, { value: "lic-$HOME-'quoted'" });
+    expect((await call("GET", `/api/projects/${project.id}/preview-github`)).body).toMatchObject({ on: false, overriddenBySecret: false });
+    expect((await call("POST", `/api/projects/${project.id}/preview-github`, { on: true })).body.on).toBe(true);
+    expect((await call("POST", `/api/projects/${project.id}/preview-github`, { on: false })).body.on).toBe(false);
 
     const first = await startPreview();
     const env = (service: string) =>
@@ -171,13 +188,21 @@ x-atac:
     for (let end = Date.now() + 90_000; Date.now() < end && !events.some((e) => e.type === "stop"); await Bun.sleep(250))
       events = (await call("GET", `/api/tasks/${id}/events`)).body;
     const reply = events.find((e) => e.update?.sessionUpdate === "agent_message_chunk").update.content.text;
-    expect(reply).toMatch(/^Shared: image Screenshot of \/ at 640x480, saved to \/.+\/\.atac\/uploads\/[^/]+-screenshot-home-640x480\.png\. The user sees it in the chat\.$/);
+    expect(reply).toMatch(/^Shared: image Screenshot of \/ at 640x480, saved to \/.+\/\.atac\/uploads\/[^/]+-screenshot-home-640x480\.png\. The user sees it in the chat\. No console errors and no failed requests\.$/);
     const media = events.find((e) => e.type === "media");
     expect(media).toMatchObject({ source: "screenshot", caption: "/ at 640×480", attachments: [{ type: "image/png" }] });
     const png = Buffer.from(await (await fetch(`${base}/api/tasks/${id}/uploads/${media.attachments[0].relPath.split("/").pop()}`, { headers: { cookie } })).arrayBuffer());
     // A PNG of the requested size: width and height sit in the IHDR chunk.
     expect(png.subarray(1, 4).toString()).toBe("PNG");
     expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([640, 480]);
+
+    await call("POST", `/api/tasks/${id}/prompt`, { text: 'tool screenshot_preview {"path":"/cgi-bin/assets","public":true,"share":false}' });
+    for (let end = Date.now() + 90_000; Date.now() < end && events.filter((e) => e.type === "stop").length < 2; await Bun.sleep(250))
+      events = (await call("GET", `/api/tasks/${id}/events`)).body;
+    const publicReply = events.filter((e) => e.update?.sessionUpdate === "agent_message_chunk" && e.update.content.type === "text").at(-1).update.content.text;
+    expect(publicReply).toStartWith("Shared: image Screenshot of /cgi-bin/assets at 1280x800");
+    expect(publicReply).toContain("console.warn: app.js ran from http");
+    expect(publicReply).not.toContain("401");
     await app.previews.stop(id);
   }, 180_000);
 
@@ -217,4 +242,99 @@ x-atac:
     expect((await events()).filter((e) => e.type === "permission")).toHaveLength(1);
     await app.previews.stop(task.id);
   }, 400_000);
+
+  test("an agent that retries a preview start while the user decides waits for the same question, and can restart the preview", async () => {
+    const [project] = (await call("GET", "/api/projects")).body;
+    const task = (await call("POST", "/api/tasks", { projectId: project.id, agentId: "fake", prompt: "preview", start: false })).body;
+    tasks.push(task.id);
+    const events = async () => (await call("GET", `/api/tasks/${task.id}/events`)).body as any[];
+    const turn = async (text: string) => {
+      const before = (await events()).filter((e) => e.type === "stop").length;
+      await call("POST", `/api/tasks/${task.id}/prompt`, { text });
+      return async () => {
+        for (let end = Date.now() + 150_000; Date.now() < end; await Bun.sleep(250)) {
+          const all = await events();
+          if (all.filter((e) => e.type === "stop").length > before) return all.findLast((e) => e.update?.sessionUpdate === "agent_message_chunk" && e.update.content.type === "text").update.content.text as string;
+        }
+        throw new Error("the turn didn't end");
+      };
+    };
+
+    let done = await turn("retry start_preview");
+    await Bun.sleep(2500);
+    const asks = (await events()).filter((e) => e.type === "permission");
+    expect(asks).toHaveLength(1);
+    await call("POST", `/api/tasks/${task.id}/permission`, { requestId: asks[0].requestId, optionId: "always" });
+    expect(await done()).toStartWith("Shared: The preview is running.");
+
+    const containerId = () => Bun.spawnSync(["docker", "compose", "-p", `atac-${task.id}`, "ps", "-q", "web"]).stdout.toString().trim();
+    const before = containerId();
+    done = await turn("tool restart_preview");
+    expect(await done()).toStartWith("Shared: The preview is running.");
+    expect(containerId()).not.toBe(before);
+    expect((await events()).filter((e) => e.type === "permission")).toHaveLength(1);
+    await app.previews.stop(task.id);
+  }, 400_000);
+
+  test("behind a local TLS proxy, the app sees https and builds no http:// asset URLs", async () => {
+    const { id, url } = await startPreview(false);
+    const login = await viaPreview((await call("GET", `/api/tasks/${id}/preview/open`)).res.headers.get("location")!);
+    const previewCookie = login.headers.get("set-cookie")!.split(";")[0]!;
+    const atacPort = new URL(url).port;
+
+    const direct = await (await viaPreview(`${url}/cgi-bin/assets`, { cookie: previewCookie })).text();
+    expect(direct).toContain(`proto=http host=${id}.localhost:${atacPort} port=${atacPort}`);
+
+    const certDir = join(root, "tls");
+    mkdirSync(certDir, { recursive: true });
+    Bun.spawnSync(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost", "-keyout", join(certDir, "key.pem"), "-out", join(certDir, "cert.pem")], { stderr: "ignore" });
+    const tls = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      tls: { cert: Bun.file(join(certDir, "cert.pem")), key: Bun.file(join(certDir, "key.pem")) },
+      fetch(req) {
+        const u = new URL(req.url);
+        const headers = new Headers(req.headers);
+        headers.set("x-forwarded-proto", "https");
+        headers.set("x-forwarded-port", String(tls.port));
+        headers.set("cookie", previewCookie);
+        return fetch(`${base}${u.pathname}${u.search}`, { headers, redirect: "manual" });
+      },
+    });
+    const free = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
+    const devtoolsPort = free.port;
+    free.stop(true);
+    const chrome = Bun.spawnSync(
+      ["docker", "run", "--rm", "-d", "--network", "host", "zenika/alpine-chrome:124", "--no-sandbox", "--headless=new", "--ignore-certificate-errors", "--remote-debugging-address=127.0.0.1", `--remote-debugging-port=${devtoolsPort}`, "about:blank"],
+      { stdout: "pipe" },
+    ).stdout.toString().trim();
+    try {
+      await call("POST", `/api/tasks/${id}/prompt`, { text: 'tool fetch_preview {"path":"/cgi-bin/assets"}' });
+      let events: any[] = [];
+      for (let end = Date.now() + 60_000; Date.now() < end && !events.some((e) => e.type === "stop"); await Bun.sleep(250))
+        events = (await call("GET", `/api/tasks/${id}/events`)).body;
+      const fetched = events.find((e) => e.update?.sessionUpdate === "agent_message_chunk").update.content.text;
+      expect(fetched).toStartWith(`Shared: GET ${url}/cgi-bin/assets\nHTTP 200`);
+      expect(fetched).toContain(`proto=http host=${id}.localhost:${atacPort} port=${atacPort}`);
+
+      await call("POST", `/api/tasks/${id}/prompt`, { text: 'tool preview_logs {"service":"cache","lines":5}' });
+      for (let end = Date.now() + 60_000; Date.now() < end && events.filter((e) => e.type === "stop").length < 2; await Bun.sleep(250))
+        events = (await call("GET", `/api/tasks/${id}/events`)).body;
+      const logs = events.filter((e) => e.update?.sessionUpdate === "agent_message_chunk" && e.update.content.type === "text").at(-1).update.content.text;
+      expect(logs).toContain("$ docker compose up -d --build --remove-orphans");
+      expect(logs).toMatch(/--- container logs ---\ncache-1 +\| \S+ cache is ready/);
+
+      const page = `https://${id}.localhost:${tls.port}/cgi-bin/assets`;
+      const shot = await captureVia(`127.0.0.1:${devtoolsPort}`, page, 800, 600);
+      expect(shot.failedRequests).toEqual([]);
+      expect(shot.console).toEqual(["console.warn: app.js ran from https"]);
+      const html = await (await fetch(page, { tls: { rejectUnauthorized: false } })).text();
+      expect(html).toContain(`proto=https host=${id}.localhost:${tls.port} port=${tls.port}`);
+      expect(html).not.toContain("http://");
+    } finally {
+      Bun.spawnSync(["docker", "rm", "-f", chrome]);
+      tls.stop(true);
+      await app.previews.stop(id);
+    }
+  }, 300_000);
 });

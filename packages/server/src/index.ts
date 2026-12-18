@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { AgentStore, presetInstallLine } from "./agents.ts";
 import { Auth } from "./auth.ts";
+import { chromeStatus, INSTALL_DEPS_HINT } from "./screenshot.ts";
 import { openState, startServer } from "./server.ts";
 import { VERSION } from "./updates.ts";
 
@@ -109,6 +110,9 @@ const app = startServer({
   previewDomain: values["preview-domain"],
 });
 
+const chrome = chromeStatus();
+if (!chrome.path && chrome.broken.length)
+  console.warn(`Agents' screenshots: Chrome at ${chrome.broken[0]!.path} doesn't start (${chrome.broken[0]!.error}). ${INSTALL_DEPS_HINT} Until then screenshots run Chrome in Docker.\n`);
 console.log(`ATAC listening on http://${values.host}:${app.server.port} (data in ${dataDir})`);
 if (!app.auth.hasCredentials() && !process.env.ATAC_LOCAL_TOKEN) printPairing(app.auth.createPairingCode());
 

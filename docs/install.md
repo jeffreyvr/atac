@@ -16,7 +16,7 @@ The installer asks a few questions, then shows you the plan. It changes nothing 
 - **My own domain.** ATAC is on the internet at a domain you own, such as `atac.example.com`. First, point the domain's DNS at the server and make sure ports 80 and 443 are open.
 - **Only on this computer.** ATAC is at `http://localhost:7420`, on that computer only.
 
-**Install Docker for previews?** Previews let you try an agent's changes in a running copy of your app before you merge them. See [Previews](previews.md).
+**Install Docker for previews?** Previews let you try an agent's changes in a running copy of your app before you merge them. On Linux, the installer then also installs a headless Chromium and its system libraries, so agents can take screenshots of previews. See [Previews](previews.md).
 
 **Which agents should ATAC install?** Tick the agents you want, such as Claude Code or Codex. You sign in to them later, in the app. See [Agents](agents.md).
 

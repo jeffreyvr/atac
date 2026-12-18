@@ -3,7 +3,7 @@ import type { ProjectSecret } from "@atac/shared";
 import { UserError } from "./errors.ts";
 
 /** Names ATAC sets itself or that would change how Compose and the shell behave. */
-const RESERVED = new Set(["ATAC_PREVIEW_URL", "PATH", "HOME", "USER", "SHELL", "PWD", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG"]);
+const RESERVED = new Set(["ATAC_PREVIEW_URL", "ATAC_UID", "ATAC_GID", "PATH", "HOME", "USER", "SHELL", "PWD", "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG"]);
 const MAX_VALUE = 16_384;
 
 export function secretName(v: unknown): string {
@@ -48,6 +48,23 @@ export class SecretStore {
           [projectId, secretName(name), secretValue(name, value), now],
         );
     })();
+  }
+
+  sharesGitHub(projectId: string): boolean {
+    return !!this.db.query<{ preview_github: number }, [string]>("SELECT preview_github FROM projects WHERE id = ?").get(projectId)?.preview_github;
+  }
+
+  setSharesGitHub(projectId: string, on: boolean) {
+    this.db.run("UPDATE projects SET preview_github = ? WHERE id = ?", [on ? 1 : 0, projectId]);
+  }
+
+  async previewValues(projectId: string, githubToken: () => Promise<string | null>): Promise<Record<string, string>> {
+    const values = this.values(projectId);
+    if (values.GH_TOKEN === undefined && this.sharesGitHub(projectId)) {
+      const token = await githubToken();
+      if (token) values.GH_TOKEN = token;
+    }
+    return values;
   }
 
   remove(projectId: string, name: string) {

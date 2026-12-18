@@ -101,5 +101,6 @@ export function openDb(file: string): Database {
   const projectColumns = db.query<{ name: string }, []>("PRAGMA table_info(projects)").all().map((c) => c.name);
   if (!projectColumns.includes("icon")) db.exec("ALTER TABLE projects ADD COLUMN icon TEXT");
   if (!projectColumns.includes("icon_updated_at")) db.exec("ALTER TABLE projects ADD COLUMN icon_updated_at INTEGER");
+  if (!projectColumns.includes("preview_github")) db.exec("ALTER TABLE projects ADD COLUMN preview_github INTEGER NOT NULL DEFAULT 0");
   return db;
 }

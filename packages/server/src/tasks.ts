@@ -60,6 +60,7 @@ type Listener = { onEvent(taskId: string, event: TaskEvent): void; onTask(task: 
 export const AGENT_BRIEF = `You are working in an ATAC task: a git worktree whose chat the user follows in ATAC's web app, often on a phone, without access to your screen or the worktree's files.
 
 - Show the user what you made instead of only describing it. Call the atac MCP tool share_file for an image or file in the worktree, and screenshot_preview to capture the task's running preview, the app ATAC starts with Docker Compose; start_preview starts it, after the user approves. After a visible UI change, when the project has a preview, share a screenshot of the result.
+- To debug the preview, read its logs with preview_logs, and request its pages and APIs as the signed-in user with fetch_preview. After changing the Compose file, a Dockerfile or dependencies, rebuild it with restart_preview.
 - When the preview needs a real secret, such as a license key, API key, or token, call request_secrets. It shows the user a form, keeps the values out of the chat and the worktree, and gives them to the preview as environment variables. Never ask the user to paste a secret into the chat or put it in a file in the worktree.
 - Markdown images and links in your replies that use worktree paths, such as ![Login page](docs/login.png), show inline in the chat.
 - ATAC commits your changes to this task's branch at the end of every turn, so you don't need to commit. The worktree has its own branch, made from the task's base branch. Don't check out the base branch or merge into it with git; ATAC merges it when the user asks.
@@ -438,15 +439,34 @@ export class TaskManager {
    * decline. The server saves the values before it answers, so they never pass through here or the event log.
    */
   requestSecrets(taskId: string, reason: string | undefined, secrets: SecretRequestItem[]): Promise<string[] | null> {
-    if (this.row(taskId).status !== "running") throw new UserError("Ask for secrets during a turn");
-    const requestId = newId();
-    return this.ask<string[]>(
-      taskId,
-      requestId,
-      { kind: "secrets", names: secrets.map((x) => x.name) },
-      { type: "secrets_request", requestId, ...(reason ? { reason } : {}), secrets },
-      (provided) => ({ type: "secrets_resolved", requestId, provided }),
-    );
+    this.assertInTurn(taskId, "Ask for secrets during a turn");
+    const names = secrets.map((x) => x.name);
+    return this.askOnce(taskId, `secrets:${[...names].sort().join(",")}`, () => {
+      const requestId = newId();
+      return this.ask<string[]>(
+        taskId,
+        requestId,
+        { kind: "secrets", names },
+        { type: "secrets_request", requestId, ...(reason ? { reason } : {}), secrets },
+        (provided) => ({ type: "secrets_resolved", requestId, provided }),
+      );
+    });
+  }
+
+  private asking = new Map<string, Promise<unknown>>();
+
+  private askOnce<T>(taskId: string, key: string, ask: () => Promise<T>): Promise<T> {
+    const id = `${taskId}:${key}`;
+    const pending = this.asking.get(id);
+    if (pending) return pending as Promise<T>;
+    const asked = ask().finally(() => this.asking.delete(id));
+    this.asking.set(id, asked);
+    return asked;
+  }
+
+  private assertInTurn(taskId: string, message: string) {
+    const status = this.row(taskId).status;
+    if (status !== "running" && status !== "waiting") throw new UserError(message);
   }
 
   /** The names a pending secrets request asked for, so the server can check an answer before it saves anything. */
@@ -463,7 +483,7 @@ export class TaskManager {
 
   async requestMerge(taskId: string, push: boolean, message: string): Promise<Merge | null> {
     const row = this.row(taskId);
-    if (row.status !== "running") throw new UserError("Ask to merge during a turn");
+    this.assertInTurn(taskId, "Ask to merge during a turn");
     const preapproved = this.mergesFromReview.get(taskId);
     if (preapproved) {
       this.mergesFromReview.delete(taskId);
@@ -476,7 +496,7 @@ export class TaskManager {
       { optionId: "merge_keep_open", name: "Merge and keep going", kind: "allow_always" },
       { optionId: "keep", name: "Don't merge", kind: "reject_once" },
     ];
-    const answer = await this.askPermission(taskId, toolCall, options, new AbortController().signal);
+    const answer = await this.askOnce(taskId, `merge:${push}`, () => this.askPermission(taskId, toolCall, options, new AbortController().signal));
     if (answer !== "merge" && answer !== "merge_keep_open") return null;
     const merge = { push, keepOpen: answer === "merge_keep_open" };
     this.mergesAfterTurn.set(taskId, { ...merge, message });
@@ -487,14 +507,14 @@ export class TaskManager {
 
   async requestPreviewStart(taskId: string): Promise<boolean> {
     if (this.previewsAllowed.has(taskId)) return true;
-    if (this.row(taskId).status !== "running") throw new UserError("Ask to start the preview during a turn");
+    this.assertInTurn(taskId, "Ask to start the preview during a turn");
     const toolCall: ToolCallUpdate = { toolCallId: newId(), title: "Start the preview", kind: "execute", status: "pending" };
     const options: PermissionOption[] = [
       { optionId: "start", name: "Start", kind: "allow_once" },
       { optionId: "always", name: "Always in this task", kind: "allow_always" },
       { optionId: "no", name: "Don't start", kind: "reject_once" },
     ];
-    const answer = await this.askPermission(taskId, toolCall, options, new AbortController().signal);
+    const answer = await this.askOnce(taskId, "preview", () => this.askPermission(taskId, toolCall, options, new AbortController().signal));
     if (answer === "always") this.previewsAllowed.add(taskId);
     return answer === "start" || answer === "always";
   }

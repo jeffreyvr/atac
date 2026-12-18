@@ -1,9 +1,16 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import type { PreviewManager } from "./previews.ts";
 import type { TaskManager } from "./tasks.ts";
 
 export const SETUP_ATTEMPTS = 4;
 
 const LOG_LINES = 80;
+
+const TEMPLATES = join(import.meta.dir, "../templates/previews");
+const templates = existsSync(TEMPLATES)
+  ? `\n- Starter templates for Laravel, Node with Vite or Next.js, and Django are in \`${TEMPLATES}\`. Read the one closest to this stack before you write anything; the notes at the top of each compose.yaml list the changes the app itself needs.`
+  : "";
 
 export const SETUP_TITLE = "Set up preview";
 export const SETUP_LABEL = "ATAC asked the agent to set up previews for this project";
@@ -25,7 +32,9 @@ How ATAC runs it:
 
 - It runs \`docker compose up -d --build\` in this task's checkout under its own project name, so each task gets separate containers and volumes.
 - It removes every host port mapping and \`container_name\` from the file and publishes only \`port\` of \`service\`.
-- It sets \`ATAC_PREVIEW_URL\` in \`service\` to the address the browser uses, such as \`http://abc123.localhost:7420\`. Point the app's base URL setting at it, so absolute URLs, redirects, and asset links work behind ATAC's proxy.
+- It sets \`ATAC_PREVIEW_URL\` in every service, and for \`\${ATAC_PREVIEW_URL}\` in the Compose file, to the address the browser uses, such as \`https://abc123.preview.example.com\`. Point the app's base URL setting at it, so absolute URLs, redirects, and asset links work behind ATAC's proxy.
+- Its proxy sends X-Forwarded-Proto, -Host and -Port with the scheme and host the browser used, often https. Make the framework trust them, or the app builds http:// links that browsers block on an https page. In Laravel, add \`$middleware->trustProxies(at: '*')\`. In Django, set SECURE_PROXY_SSL_HEADER.
+- It sets \`ATAC_UID\` and \`ATAC_GID\` to the user and group ATAC runs as, for \`\${...}\` in the Compose file.
 - The app must listen on 0.0.0.0 inside the container.
 
 What to write:
@@ -33,9 +42,14 @@ What to write:
 - If the project already has a Compose file that runs the app, add the \`x-atac\` block to it and change as little else as you can.
 - Otherwise create \`.atac/compose.yaml\`, plus a Dockerfile in \`.atac/\` if the stack needs one. Compose resolves paths relative to the file, so a file in \`.atac/\` uses \`context: ..\` and mounts \`..:/app\`.
 - Run everything the app needs, such as its database, cache, or queue worker, as services in the same file, and connect the app to them by service name.
+- Mount the worktree, such as \`..:/app\`, so edits show up without a rebuild. Keep dependencies such as vendor and node_modules in named volumes or in the image, never in the worktree.
+- Run services that write to the worktree as \`user: "\${ATAC_UID:-1000}:\${ATAC_GID:-1000}"\`, with HOME, COMPOSER_HOME and npm_config_cache pointing somewhere writable such as /tmp. ATAC can't clean up root-owned files in the worktree. New named volumes belong to root, so chown them in a one-off service the app \`depends_on\` with \`condition: service_completed_successfully\`.
+- Pitfalls: \`php artisan serve\` passes only a few environment variables to the server it starts, so run \`cd public && php -S 0.0.0.0:8000 ../vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php\` instead. Vite 4.5.6, 5.4.12, 6.0.9 and later need \`server.allowedHosts: true\`. Only one port is published, so build frontend assets instead of relying on a second dev server.${templates}
 - A fresh checkout has no installed dependencies, build output, or env file. Install dependencies, build assets, create the env file from its example, and run migrations and seeders inside the containers, through \`setup\` or a service's command.
 - Use development values for passwords and keys the app makes up itself, such as database passwords and app keys.
-- When the app needs a real secret that only the user has, such as a license key for a private package registry or an API key, read it from an environment variable: \`\${NAME}\` in the Compose file (for build args too), or the variable itself inside the containers. Then call the atac tool request_secrets with those names. ATAC asks the user for the values in a form, stores them outside the worktree, and passes them to every \`docker compose\` command and to every service's environment. Never write real secrets into the repository, and never ask for them in the chat. If the user skips one, make the app start without it where you can.
+- When the app needs a real secret that only the user has, such as a license key for a private package registry or an API key, read it from an environment variable: \`\${NAME}\` in the Compose file (for build args too), or the variable itself inside the containers. Then call the atac tool request_secrets with those names. ATAC asks the user for the values in a form, stores them outside the worktree, and passes them to every \`docker compose\` command and to every service's environment. Never write real secrets into the repository, and never ask for them in the chat. If the user skips one, make the app start without it where you can. For private packages on GitHub, use \`GH_TOKEN\`: the user can also have ATAC pass their own GitHub token under that name.
+
+While you work, preview_logs shows the preview's logs, fetch_preview requests its pages as the user's browser does, and restart_preview rebuilds it.
 
 When the config is ready, end your turn with a short summary of what you set up. ATAC then starts the preview itself. If it fails, ATAC sends you the error and the logs; fix the cause and end your turn again. If you start containers yourself to check your work, pass \`-p atac-check\` to every \`docker compose\` command and run \`docker compose -p atac-check down -v\` when you are done, so nothing is left running.`;
 

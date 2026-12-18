@@ -104,6 +104,8 @@ export type SecretRequestItem = { name: string; description?: string; saved: boo
 /** A preview secret as the API shows it: the value never leaves the server. */
 export type ProjectSecret = { name: string; updatedAt: number };
 
+export type PreviewGitHub = { on: boolean; login: string | null; overriddenBySecret: boolean };
+
 export type PreviewStatus = "unavailable" | "unconfigured" | "stopped" | "starting" | "running" | "error";
 
 export type Preview = { status: PreviewStatus; url: string | null; error: string | null };

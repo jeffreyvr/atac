@@ -10,7 +10,7 @@ const tools = [
     name: "screenshot_preview",
     description:
       "Take a screenshot of this task's running preview (the app started with Docker Compose) and get the image back. " +
-      "Use it to check UI changes. By default the screenshot is also shown to the user in the chat; pass share: false for intermediate checks.",
+      "Use it to check UI changes. The result lists the page's console errors and warnings, and its failed or blocked requests, such as missing assets. By default the user sees the screenshot in the chat; pass share: false for intermediate checks.",
     inputSchema: {
       type: "object",
       properties: {
@@ -19,6 +19,41 @@ const tools = [
         height: { type: "number", description: "Viewport height in CSS pixels, 320 to 4000. Defaults to 800." },
         caption: { type: "string", description: "A short note shown with the screenshot in the chat." },
         share: { type: "boolean", description: "Show the screenshot to the user in the chat. Defaults to true." },
+        public: {
+          type: "boolean",
+          description:
+            "Open the preview's public address through ATAC's proxy, signed in, as the user's browser does, instead of the app's port directly. " +
+            "Use it to catch problems only the public address shows, such as http:// assets blocked on an https page. Defaults to false.",
+        },
+      },
+    },
+  },
+  {
+    name: "preview_logs",
+    description:
+      "Read this task's preview logs. They start with ATAC's log of the last start, which has the docker compose commands and their output, followed by the containers' logs with timestamps. " +
+      "Secret values show as [NAME]. Use it when the preview fails to start, a page errors, or the app misbehaves.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        service: { type: "string", description: "Only this Compose service's container logs. Defaults to all services." },
+        lines: { type: "number", description: "Container log lines per service, 1 to 2000. Defaults to 200." },
+      },
+    },
+  },
+  {
+    name: "fetch_preview",
+    description:
+      "Send an HTTP request to this task's running preview and get the response's status, headers and body. " +
+      "The request goes through ATAC's proxy to the preview's public address, signed in, as the user's browser would send it, so the app sees the same Host and X-Forwarded-* headers. Redirects aren't followed. Secret values in the response show as [NAME]. " +
+      "Use it to check routes, APIs, redirects and the URLs a page links to; use screenshot_preview to see how it looks.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Path and query, such as /api/health. Defaults to /." },
+        method: { type: "string", description: "The HTTP method. Defaults to GET." },
+        headers: { type: "object", additionalProperties: { type: "string" }, description: "Request headers, such as accept or cookie for the app's own session." },
+        body: { type: "string", description: "The request body, for methods other than GET and HEAD." },
       },
     },
   },
@@ -26,7 +61,14 @@ const tools = [
     name: "start_preview",
     description:
       "Start this task's preview, the app ATAC runs with Docker Compose from the worktree, and wait until it is up (a first start can take minutes). " +
-      "ATAC asks the user to approve. Use it when you need screenshot_preview and the preview isn't running. A preview builds from the worktree when it starts, so restart it from the Preview tab to see later changes that need a rebuild.",
+      "ATAC asks the user to approve. Use it when you need screenshot_preview and the preview isn't running. A preview builds from the worktree when it starts, so use restart_preview to see later changes that need a rebuild.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "restart_preview",
+    description:
+      "Stop this task's preview and start it again, then wait until it is up. This rebuilds its images and re-reads the Compose file and the project's secrets. " +
+      "ATAC asks the user to approve, unless they allowed previews for this task. Use it after changing the Compose file, a Dockerfile, dependencies or secrets.",
     inputSchema: { type: "object", properties: {} },
   },
   {
@@ -119,7 +161,10 @@ const tools = [
 const ROUTES: Record<string, string> = {
   screenshot_preview: "screenshot",
   start_preview: "start-preview",
+  restart_preview: "restart-preview",
   share_file: "share",
+  preview_logs: "preview-logs",
+  fetch_preview: "fetch-preview",
   request_secrets: "request-secrets",
   push_branch: "push",
   open_pull_request: "pull-request",
@@ -137,6 +182,8 @@ async function call(name: string, args: Record<string, unknown>): Promise<Call> 
       method: "POST",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify(args ?? {}),
+      // Some tools wait for the user to answer in the chat, which can take far longer than Bun's 5 minute idle timeout.
+      timeout: false,
     });
     const data = (await res.json()) as { error?: string; text?: string; image?: { data: string; mimeType: string } };
     if (!res.ok) return { content: [{ type: "text", text: data.error ?? `ATAC answered ${res.status}` }], isError: true };

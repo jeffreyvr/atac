@@ -1,0 +1,42 @@
+# ATAC preview for a Node app: a Vite dev server, Next.js, or any server started with an npm script.
+# Copy this file into the project's .atac/ folder.
+#
+# Vite 4.5.6, 5.4.12, 6.0.9 and later reject host names they don't know. Allow the preview's host in vite.config:
+#   server: { allowedHosts: true }
+# Next.js and most Node servers need nothing extra, as long as they listen on 0.0.0.0.
+
+services:
+  # Named volumes start out owned by root. This gives node_modules to the user the app runs as, before it starts.
+  volumes-init:
+    image: busybox
+    command: chown ${ATAC_UID:-1000}:${ATAC_GID:-1000} /app/node_modules
+    volumes:
+      - node_modules:/app/node_modules
+
+  web:
+    image: node:22
+    # Runs as ATAC's user, so root owns none of the files the app writes in the worktree.
+    user: "${ATAC_UID:-1000}:${ATAC_GID:-1000}"
+    working_dir: /app
+    depends_on:
+      volumes-init: { condition: service_completed_successfully }
+    volumes:
+      - ..:/app
+      - node_modules:/app/node_modules  # keeps dependencies out of the worktree, built for Linux
+    environment:
+      HOME: /tmp
+      npm_config_cache: /tmp/npm
+      # For private packages on GitHub Packages, reference ${GH_TOKEN} from .npmrc. ATAC sets GH_TOKEN when you ask for it
+      # with request_secrets, or when the user turns on "Give previews my GitHub token as GH_TOKEN" under Secrets on the
+      # Preview tab. GitHub Packages accepts only classic tokens with the read:packages scope.
+    # For Next.js, replace `npm run dev -- ...` with: npx next dev -H 0.0.0.0 -p 5173
+    command: sh -c "npm ci --no-audit --no-fund && npm run dev -- --host 0.0.0.0 --port 5173"
+
+volumes:
+  node_modules:
+
+x-atac:
+  preview:
+    service: web
+    port: 5173
+    health: /

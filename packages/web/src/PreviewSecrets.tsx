@@ -1,8 +1,8 @@
-import type { ProjectSecret } from "@atac/shared";
+import type { PreviewGitHub, ProjectSecret } from "@atac/shared";
 import { Plus, Trash2 } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "./api.ts";
-import { Alert, Button, errorMessage, IconButton, Input, SecretInput } from "./components/index.ts";
+import { Alert, Button, errorMessage, IconButton, Input, SecretInput, Switch } from "./components/index.ts";
 
 export function PreviewSecrets({ projectId, running }: { projectId: string; running: boolean }) {
   const [secrets, setSecrets] = useState<ProjectSecret[] | null>(null);
@@ -12,7 +12,23 @@ export function PreviewSecrets({ projectId, running }: { projectId: string; runn
   const [error, setError] = useState("");
   const [changed, setChanged] = useState(false);
 
+  const [github, setGitHub] = useState<PreviewGitHub | null>(null);
+
   useEffect(() => void api.projectSecrets(projectId).then(setSecrets, (e) => setError(errorMessage(e))), [projectId]);
+  useEffect(() => void api.previewGitHub(projectId).then(setGitHub, () => {}), [projectId, secrets]);
+
+  async function shareGitHub(on: boolean) {
+    setBusy(true);
+    setError("");
+    try {
+      setGitHub(await api.setPreviewGitHub(projectId, on));
+      setChanged(true);
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function act(fn: () => Promise<ProjectSecret[]>) {
     setBusy(true);
@@ -67,6 +83,21 @@ export function PreviewSecrets({ projectId, running }: { projectId: string; runn
           {secrets?.some((s) => s.name === name.trim()) ? "Replace" : "Add"}
         </Button>
       </form>
+      {github && (
+        <div className="flex items-start gap-3 rounded-md border border-border p-3">
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="text-sm">Give previews my GitHub token as GH_TOKEN</p>
+            <p className="text-xs text-muted">
+              {github.overriddenBySecret
+                ? "Previews use this project's own GH_TOKEN secret instead."
+                : !github.login
+                  ? "For private Composer or npm packages on GitHub. Connect GitHub in Settings to use it."
+                  : `For private Composer or npm packages on GitHub. Code in this project's previews, including its dependencies, can then act on GitHub as ${github.login}.`}
+            </p>
+          </div>
+          <Switch checked={github.on} disabled={busy || (!github.login && !github.on)} onChange={shareGitHub} label="Give previews my GitHub token as GH_TOKEN" />
+        </div>
+      )}
       {changed && running && <Alert tone="info">Stop and start the preview to use the changed secrets.</Alert>}
       <Alert>{error}</Alert>
     </div>

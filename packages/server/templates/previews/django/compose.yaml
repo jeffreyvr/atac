@@ -1,0 +1,52 @@
+# ATAC preview for a Django app with Postgres.
+# Copy this file and the Dockerfile next to it into the project's .atac/ folder.
+#
+# Also make settings.py read the preview's address and trust ATAC's proxy:
+#   import os
+#   from urllib.parse import urlparse
+#   if preview := os.environ.get("ATAC_PREVIEW_URL"):
+#       ALLOWED_HOSTS = [urlparse(preview).hostname]
+#       CSRF_TRUSTED_ORIGINS = [preview]
+#       SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+#       USE_X_FORWARDED_HOST = True
+
+services:
+  web:
+    build:
+      context: ..
+      dockerfile: .atac/Dockerfile
+    # Runs as ATAC's user, so root owns none of the files the app writes in the worktree, such as uploads.
+    user: "${ATAC_UID:-1000}:${ATAC_GID:-1000}"
+    working_dir: /app
+    depends_on:
+      db: { condition: service_healthy }
+    volumes:
+      - ..:/app
+    environment:
+      DATABASE_URL: postgres://app:app@db:5432/app   # read by dj-database-url. Without it, point DATABASES at host db.
+      DEBUG: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    command: python manage.py runserver 0.0.0.0:8000
+
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: app
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "app"]
+      interval: 2s
+      retries: 60
+
+volumes:
+  db:
+
+x-atac:
+  preview:
+    service: web
+    port: 8000
+    setup: python manage.py migrate --noinput
+    health: /

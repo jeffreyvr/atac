@@ -1,4 +1,4 @@
-import type { AgentConfig, AgentInfo, AgentPreset, AuthState, DictationState, FolderListing, GitHubRepo, GitHubState, GitIdentity, HistoryPage, McpToken, McpTokenAccess, Preview, ProjectSecret, SkillSource, Profile, Project, SetupCheck, Task, UpdateChannel, UpdateState } from "@atac/shared";
+import type { AgentConfig, AgentInfo, AgentPreset, AuthState, DictationState, FolderListing, GitHubRepo, GitHubState, GitIdentity, HistoryPage, McpToken, McpTokenAccess, Preview, PreviewGitHub, ProjectSecret, SkillSource, Profile, Project, SetupCheck, Task, UpdateChannel, UpdateState } from "@atac/shared";
 
 export type Delegated = { delegated: true };
 
@@ -103,6 +103,8 @@ export const api = {
   answerSecrets: (taskId: string, requestId: string, values: Record<string, string> | null) => post(`/api/tasks/${taskId}/secrets`, { requestId, values }),
   projectSecrets: (projectId: string) => get<ProjectSecret[]>(`/api/projects/${projectId}/secrets`),
   setProjectSecret: (projectId: string, name: string, value: string) => post<ProjectSecret[]>(`/api/projects/${projectId}/secrets/${encodeURIComponent(name)}`, { value }),
+  previewGitHub: (projectId: string) => get<PreviewGitHub>(`/api/projects/${projectId}/preview-github`),
+  setPreviewGitHub: (projectId: string, on: boolean) => post<PreviewGitHub>(`/api/projects/${projectId}/preview-github`, { on }),
   removeProjectSecret: (projectId: string, name: string) => del<ProjectSecret[]>(`/api/projects/${projectId}/secrets/${encodeURIComponent(name)}`),
   history: (taskId: string, before: number) => get<HistoryPage>(`/api/tasks/${taskId}/history?before=${before}`),
   diff: (taskId: string) => get<string>(`/api/tasks/${taskId}/diff`),

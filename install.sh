@@ -461,6 +461,15 @@ if [ "$OS" = Linux ] && getent group docker >/dev/null && ! grep -qw docker <<<"
   as_root usermod -aG docker "$TARGET_USER" 2>/dev/null || warn "Add $TARGET_USER to the docker group for previews: sudo usermod -aG docker $TARGET_USER"
 fi
 
+# Agents' screenshots of previews use Playwright's headless Chromium, which needs system libraries most servers lack.
+install_screenshot_chrome() {
+  as_target env PATH="$NODE_BIN:$PATH" npx -y playwright install chromium-headless-shell \
+    && as_root env PATH="$NODE_BIN:$PATH" npx -y playwright install-deps chromium-headless-shell
+}
+if [ "$OS" = Linux ] && [ -n "$WANT_DOCKER" ] && [ -n "$CAN_ROOT" ]; then
+  try_run "Installing Chromium for preview screenshots" install_screenshot_chrome || note "Screenshots of previews will run Chrome in Docker instead."
+fi
+
 # ── ATAC itself ───────────────────────────────────────────────────────────────────────────────────────────────
 g() { git -c safe.directory='*' -C "$APP" "$@"; }
 fetch_atac() {

@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 const sessions = new Map<string, { cwd: string; config: Record<string, string>; mcpServers: McpServer[] }>();
 
-async function callMcpTool(server: McpServer, name: string, args: unknown): Promise<any> {
+async function callMcpTool(server: McpServer, name: string, args: unknown, giveUpAfterMs?: number): Promise<any> {
   if (!("command" in server)) throw new Error("only stdio MCP servers");
   const proc = Bun.spawn([server.command, ...server.args], {
     env: { ...process.env, ...Object.fromEntries(server.env.map((e) => [e.name, e.value])) },
@@ -15,6 +15,11 @@ async function callMcpTool(server: McpServer, name: string, args: unknown): Prom
   send({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake", version: "0" } } });
   send({ jsonrpc: "2.0", method: "notifications/initialized" });
   send({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } });
+  if (giveUpAfterMs) {
+    await Bun.sleep(giveUpAfterMs);
+    proc.kill();
+    return { isError: true, content: [{ type: "text", text: "timed out" }] };
+  }
   let buf = "";
   for await (const chunk of proc.stdout.pipeThrough(new TextDecoderStream())) {
     buf += chunk;
@@ -78,18 +83,19 @@ const app = agent({ name: "fake" })
       await client.notify("quota/status_update", { pools: quotaPools(Number(used[1])) });
       return { stopReason: "end_turn" };
     }
-    const tool = text.match(/^(share|screenshot|tool) (\S+) ?(.*)$/);
+    const tool = text.match(/^(share|screenshot|tool|retry) (\S+) ?(.*)$/);
     const publish = text.match(/^The user pressed .+ in Review\. Call the atac tool (\w+)/);
     if (tool || publish) {
       const atac = mcpServers.find((s) => s.name === "atac");
       const written = { message: "Add notes\n\nWritten by the fake agent.", title: "Add notes", body: "Written by the fake agent.", push: text.includes("push set to true") };
       const [name, args] = publish
         ? [publish[1]!, written]
-        : tool![1] === "tool"
+        : tool![1] === "tool" || tool![1] === "retry"
           ? [tool![2]!, JSON.parse(tool![3] || "{}")]
           : tool![1] === "share"
             ? ["share_file", { path: tool![2], caption: "Here it is" }]
             : ["screenshot_preview", { path: tool![2], width: 640, height: 480 }];
+      if (atac && tool?.[1] === "retry") await callMcpTool(atac, name, args, 1000);
       const result = atac ? await callMcpTool(atac, name, args) : { content: [{ type: "text", text: "no atac MCP server" }] };
       const reply = result.content.map((c: any) => c.text ?? c.type).join(" ");
       const pixel = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
