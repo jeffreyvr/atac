@@ -168,6 +168,11 @@ function composeVars(url: string | null): Record<string, string> {
   };
 }
 
+function hostPattern(domain: string | undefined): RegExp {
+  const suffix = ["atac.localhost", "localhost", domain].filter(Boolean).map((d) => d!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return new RegExp(`^([a-f0-9]{12})\\.(?:${suffix.join("|")})(?::\\d+)?$`, "i");
+}
+
 export class PreviewManager {
   private states = new Map<string, State>();
   private tokens = new Map<string, string>();
@@ -175,6 +180,12 @@ export class PreviewManager {
   private listeners = new Map<string, Server<PreviewWsData>>();
   private docker: Promise<string | null> | null = null;
   private hostPattern: RegExp;
+  private domain: string | undefined;
+
+  setDomain(domain: string) {
+    this.domain = domain;
+    this.hostPattern = hostPattern(domain);
+  }
 
   constructor(
     private dataDir: string,
@@ -187,8 +198,8 @@ export class PreviewManager {
       shares: PreviewShares;
     },
   ) {
-    const suffix = ["atac.localhost", "localhost", opts.domain].filter(Boolean).map((d) => d!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-    this.hostPattern = new RegExp(`^([a-f0-9]{12})\\.(?:${suffix.join("|")})(?::\\d+)?$`, "i");
+    this.domain = opts.domain;
+    this.hostPattern = hostPattern(this.domain);
     mkdirSync(join(dataDir, "previews"), { recursive: true });
     for (const id of readdirSync(join(dataDir, "previews"))) void this.reattach(id);
   }
@@ -317,7 +328,7 @@ export class PreviewManager {
   }
 
   private urlFor(taskId: string, origin: URL, s: State): string {
-    if (this.opts.domain) return `${origin.protocol}//${taskId}.${this.opts.domain}`;
+    if (this.domain) return `${origin.protocol}//${taskId}.${this.domain}`;
     // Nested under ATAC's own atac.localhost, a preview is the same site as ATAC, so its plain cookie works in the
     // Preview tab's frame in every browser. Plain localhost is left for browsers that can't resolve atac.localhost.
     if (origin.hostname === "atac.localhost") return `http://${taskId}.atac.localhost:${this.serverPort}`;
@@ -443,13 +454,13 @@ export class PreviewManager {
   }
 
   sharing(taskId: string, origin: URL): PreviewSharing {
-    if (!this.opts.domain)
+    if (!this.domain)
       return {
         available: false,
         reason:
-          "Sharing needs a preview domain. Without one, previews open on *.localhost or through this ATAC's own address, which only you can reach. Set ATAC_PREVIEW_DOMAIN to a wildcard domain that points at ATAC, such as preview.example.com for *.preview.example.com.",
+          "Sharing needs a preview domain. Without one, previews open on *.localhost or through this ATAC's own address, which only you can reach. Settings, under Previews, shows what ATAC checked and what's missing.",
       };
-    const base = this.states.get(taskId)?.url ?? `${origin.protocol}//${taskId}.${this.opts.domain}`;
+    const base = this.states.get(taskId)?.url ?? `${origin.protocol}//${taskId}.${this.domain}`;
     const links = this.opts.shares.active(taskId).map((l) => ({ id: l.id, url: `${base}${SHARE_PATH}${l.secret}`, createdAt: l.createdAt, expiresAt: l.expiresAt }));
     return { available: true, shareEnvironment: this.shareEnvironment(taskId), links };
   }

@@ -1,4 +1,4 @@
-import { Bell, Bot, Cable, ChevronLeft, ChevronRight, CircleArrowUp, FolderGit2, GitBranch, ImageUp, Keyboard, LogOut, Mic, Monitor, Moon, Palette, Sparkles, Sun, Trash2, UserRound, X, type LucideIcon } from "lucide-react";
+import { AppWindow, Bell, Bot, Cable, ChevronLeft, ChevronRight, CircleArrowUp, FolderGit2, GitBranch, ImageUp, Keyboard, LogOut, Mic, Monitor, Moon, Palette, Sparkles, Sun, Trash2, UserRound, X, type LucideIcon } from "lucide-react";
 import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { api } from "./api.ts";
 import type { AppData } from "./App.tsx";
@@ -10,6 +10,7 @@ import { GitHubSettings } from "./GitHubSettings.tsx";
 import { squareImage } from "./image.ts";
 import { KeybindingsSettings } from "./KeybindingsSettings.tsx";
 import { ModelsSettings } from "./ModelsSettings.tsx";
+import { PreviewSettings } from "./PreviewSettings.tsx";
 import { ProjectsSettings } from "./ProjectsSettings.tsx";
 import { SkillsSettings } from "./SkillsSettings.tsx";
 import { NotificationsSettings } from "./NotificationsSettings.tsx";
@@ -22,6 +23,7 @@ export type SettingsSection =
   | "connections"
   | "projects"
   | "git"
+  | "previews"
   | "appearance"
   | "notifications"
   | "keybindings"
@@ -53,6 +55,7 @@ const groups: { label: string; sections: Section[] }[] = [
     sections: [
       { id: "projects", label: "Projects", icon: FolderGit2, description: "Deleting a project keeps its folder on disk.", render: (app) => <ProjectsSettings app={app} /> },
       { id: "git", label: "Git & GitHub", icon: GitBranch, render: () => <GitHubSettings /> },
+      { id: "previews", label: "Previews", icon: AppWindow, render: () => <PreviewSettings /> },
     ],
   },
   {

@@ -87,7 +87,7 @@ To show a feature to someone without an ATAC account, open the task's Preview ta
 
 A link opens only that task's preview. Visitors don't get an ATAC session, so they can't open ATAC, its API or its WebSocket, and ATAC doesn't pass the link's key on to the app.
 
-Sharing needs a preview domain, `ATAC_PREVIEW_DOMAIN`, that the visitor can reach. Previews on `*.localhost`, or on ATAC's own address, open only on your own devices, so ATAC doesn't offer sharing there.
+Sharing needs a preview domain that the visitor can reach. If ATAC runs at `https://atac.example.com` and `*.preview.atac.example.com` points at it with a valid certificate, ATAC finds that domain by itself. Otherwise set `ATAC_PREVIEW_DOMAIN`. Settings, under Previews, shows the preview domain ATAC uses, or what it checked and what's missing. Previews on `*.localhost`, or on ATAC's own address, open only on your own devices, so ATAC doesn't offer sharing there.
 
 Debug pages can show the preview's environment variables, including your secrets, to anyone with the link. Laravel's error page is one example. Turn them off for shared previews in the `x-atac` block:
 

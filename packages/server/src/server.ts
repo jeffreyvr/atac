@@ -17,6 +17,7 @@ import { handleUpload, serveUpload } from "./uploads.ts";
 import { GitError } from "./git.ts";
 import { SETUP_LABEL, SETUP_PROMPT, SETUP_TITLE, watchPreviewSetup } from "./preview-setup.ts";
 import { PreviewError, PreviewManager, previewSocket, type PreviewWsData } from "./previews.ts";
+import { PING_PATH, PreviewDomain } from "./preview-domain.ts";
 import { PreviewShares } from "./preview-shares.ts";
 import { checkSecrets } from "./secret-checks.ts";
 import { SecretStore, secretName, secretValue } from "./secrets.ts";
@@ -75,6 +76,7 @@ export function startServer(opts: ServerOptions) {
     secretsOf: (id) => secrets.previewValues(projectOf(id), () => github.token()),
     shares: previewShares,
   });
+  const previewDomain = new PreviewDomain(opts.previewDomain, opts.origins?.[0], (domain) => previews.setDomain(domain));
   tasks.subscribe({
     onEvent() {},
     onTask: (t) => void ((t.status === "merged" || t.status === "discarded") && previews.destroy(t.id)),
@@ -398,6 +400,10 @@ export function startServer(opts: ServerOptions) {
       const res = await handleFiles(req, url, worktree, m[2] ?? "", tasks.getTask(m[1]!).baseRef);
       if (res) return res;
     }
+    if (path === "/api/preview-domain") {
+      if (req.method === "GET") return json(previewDomain.state());
+      if (req.method === "POST") return json(await previewDomain.check());
+    }
     if ((m = path.match(/^\/api\/tasks\/(\w+)\/preview\/shares(?:\/(\w+))?$/))) {
       const [, id, shareId] = m as [string, string, string | undefined];
       tasks.getTask(id);
@@ -535,6 +541,7 @@ export function startServer(opts: ServerOptions) {
     port: opts.port,
     async fetch(req, server) {
       const url = new URL(req.url);
+      if (url.pathname === PING_PATH) return new Response(previewDomain.nonce, { headers: { "cache-control": "no-store" } });
       const previewId = previews.matchHost(req.headers.get("host"));
       if (previewId) return previews.proxy(req, previewId, server);
       const path = url.pathname;
@@ -691,6 +698,7 @@ export function startServer(opts: ServerOptions) {
   });
 
   previews.serverPort = server.port!;
+  previewDomain.start();
 
   return {
     server,
@@ -698,6 +706,7 @@ export function startServer(opts: ServerOptions) {
     tasks,
     previews,
     previewShares,
+    previewDomain,
     push,
     github,
     stop() {
@@ -705,6 +714,7 @@ export function startServer(opts: ServerOptions) {
       terminals.shutdown();
       tasks.shutdown();
       previews.shutdown();
+      previewDomain.stop();
       dictation.shutdown();
       server.stop(true);
       db.close();

@@ -1,4 +1,4 @@
-import type { AgentConfig, AgentInfo, AgentPreset, AuthState, DictationState, FolderListing, GitHubRepo, GitHubState, GitIdentity, HistoryPage, McpToken, McpTokenAccess, Preview, PreviewGitHub, PreviewSharing, ProjectSecret, SkillSource, Profile, Project, SetupCheck, Task, UpdateChannel, UpdateState } from "@atac/shared";
+import type { AgentConfig, AgentInfo, AgentPreset, AuthState, DictationState, FolderListing, GitHubRepo, GitHubState, GitIdentity, HistoryPage, McpToken, McpTokenAccess, Preview, PreviewDomainState, PreviewGitHub, PreviewSharing, ProjectSecret, SkillSource, Profile, Project, SetupCheck, Task, UpdateChannel, UpdateState } from "@atac/shared";
 
 export type Delegated = { delegated: true };
 
@@ -103,6 +103,8 @@ export const api = {
   answerSecrets: (taskId: string, requestId: string, values: Record<string, string> | null) => post(`/api/tasks/${taskId}/secrets`, { requestId, values }),
   projectSecrets: (projectId: string) => get<ProjectSecret[]>(`/api/projects/${projectId}/secrets`),
   setProjectSecret: (projectId: string, name: string, value: string) => post<ProjectSecret[]>(`/api/projects/${projectId}/secrets/${encodeURIComponent(name)}`, { value }),
+  previewDomain: () => get<PreviewDomainState>("/api/preview-domain"),
+  checkPreviewDomain: () => post<PreviewDomainState>("/api/preview-domain", {}),
   previewShares: (taskId: string) => get<PreviewSharing>(`/api/tasks/${taskId}/preview/shares`),
   sharePreview: (taskId: string, hours: number) => post<PreviewSharing>(`/api/tasks/${taskId}/preview/shares`, { hours }),
   revokePreviewShare: (taskId: string, id: string) => del<PreviewSharing>(`/api/tasks/${taskId}/preview/shares/${id}`),

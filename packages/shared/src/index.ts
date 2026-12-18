@@ -101,6 +101,14 @@ export type ServerMessage =
 
 export type SecretRequestItem = { name: string; description?: string; saved: boolean };
 
+export type PreviewDomainState = {
+  domain: string | null;
+  source: "flag" | "detected" | null;
+  candidate: string | null;
+  problem: string | null;
+  checkedAt: number | null;
+};
+
 export type PreviewShare = { id: string; url: string; createdAt: number; expiresAt: number };
 
 export type PreviewSharing =

@@ -40,7 +40,7 @@ Tasks on ATAC itself have a preview too: `.atac/compose.yaml` builds the task's 
 
 A preview's address depends on where you reach ATAC:
 
-- With `--preview-domain preview.example.com`, which needs a wildcard DNS record and certificate pointing at ATAC: `https://<task>.preview.example.com`.
+- With a preview domain such as `preview.example.com`, which needs a wildcard DNS record and certificate pointing at ATAC: `https://<task>.preview.example.com`. Set it with `--preview-domain` or `ATAC_PREVIEW_DOMAIN`. Without either, ATAC checks `preview.<origin host>` when it starts with an https `--origin`. It requests `/__atac/ping` over https from a random host under that domain, and uses the domain when this ATAC answers. It tries six times, 10 seconds apart. Settings, under Previews, shows the domain or the problem ATAC found, and has a button that checks again.
 - On the same machine: `http://<task>.atac.localhost:7420`, with no DNS setup. ATAC moves itself from `localhost` to `atac.localhost` when the browser can reach it, so previews share its site and load inside the Preview tab. Safari before macOS 26 can't resolve `*.localhost` names, so there ATAC stays on `localhost`, and local previews need another browser or `--preview-domain`.
 - Otherwise ATAC opens a port per preview, which needs ATAC to listen on a reachable address with `--host`.
 
