@@ -211,6 +211,89 @@ x-atac:
     await app.previews.stop(id);
   }, 180_000);
 
+  test("agents run commands and tests in the preview, and extra paths route to other services", async () => {
+    const dir = join(root, "tested");
+    mkdirSync(join(dir, "www"), { recursive: true });
+    mkdirSync(join(dir, "files"), { recursive: true });
+    writeFileSync(join(dir, "www/index.html"), "app home\n");
+    writeFileSync(join(dir, "files/hello.txt"), "from the files service\n");
+    writeFileSync(
+      join(dir, "compose.yaml"),
+      `services:
+  web:
+    image: busybox
+    command: ["sh", "-c", "echo preview-row > /data/rows && exec httpd -f -p 8000 -h /app/www"]
+    volumes: ["./:/app", "data:/data"]
+  files:
+    image: busybox
+    command: ["httpd", "-f", "-p", "9000", "-h", "/app/files"]
+    volumes: ["./:/app"]
+volumes:
+  data:
+x-atac:
+  preview:
+    service: web
+    port: 8000
+    routes:
+      /storage: files:9000
+  test:
+    command: 'echo "rows=$(cat /data/rows) test=$ATAC_TEST mode=$MODE url=$ATAC_PREVIEW_URL" && echo wiped > /data/rows && test "$MODE" = isolated'
+    environment:
+      MODE: isolated
+`,
+    );
+    const project = (await call("POST", "/api/projects", { path: dir, initGit: true })).body;
+    const task = (await call("POST", "/api/tasks", { projectId: project.id, agentId: "fake", prompt: "test me", start: false })).body;
+    tasks.push(task.id);
+    expect((await call("GET", `/api/tasks/${task.id}/preview`)).body.tests).toEqual({ command: expect.stringContaining("wiped"), isolated: true, running: false });
+    await call("POST", `/api/tasks/${task.id}/preview/start`);
+    let preview: any;
+    for (let end = Date.now() + 120_000; Date.now() < end && (preview = (await call("GET", `/api/tasks/${task.id}/preview`)).body).status === "starting"; ) await Bun.sleep(500);
+    expect(preview.status).toBe("running");
+
+    const login = await viaPreview((await call("GET", `/api/tasks/${task.id}/preview/open`)).res.headers.get("location")!);
+    const signedIn = { cookie: login.headers.get("set-cookie")!.split(";")[0]! };
+    expect(await (await viaPreview(`${preview.url}/`, signedIn)).text()).toBe("app home\n");
+    expect(await (await viaPreview(`${preview.url}/storage/hello.txt`, signedIn)).text()).toBe("from the files service\n");
+    expect((await viaPreview(`${preview.url}/storagex/hello.txt`, signedIn)).status).toBe(404);
+
+    let events: any[] = [];
+    const ask = async (text: string) => {
+      const stops = events.filter((e) => e.type === "stop").length;
+      await call("POST", `/api/tasks/${task.id}/prompt`, { text });
+      for (let end = Date.now() + 120_000; Date.now() < end && events.filter((e) => e.type === "stop").length <= stops; await Bun.sleep(250))
+        events = (await call("GET", `/api/tasks/${task.id}/events`)).body;
+      return events.filter((e) => e.update?.sessionUpdate === "agent_message_chunk" && e.update.content.type === "text").at(-1).update.content.text as string;
+    };
+
+    const exec = await ask('tool preview_exec {"command":"cat /data/rows && echo url=$ATAC_PREVIEW_URL"}');
+    expect(exec).toContain("exited with code 0");
+    expect(exec).toContain("preview-row");
+    expect(exec).toContain(`url=${preview.url}`);
+
+    const tests = await ask("tool run_tests {}");
+    expect(tests).toContain("the tests, in a throwaway copy of the app, exited with code 0");
+    expect(tests).toContain("rows=preview-row test=1 mode=isolated");
+    expect(tests).toContain("$ docker compose up");
+    const runs = events.filter((e) => e.type === "test_run");
+    expect(runs.map((r) => r.status)).toEqual(["running", "passed"]);
+    expect(runs[1]).toMatchObject({ runId: runs[0].runId, exitCode: 0, isolated: true });
+    expect(runs[1].output).toContain("mode=isolated");
+    const testContainers = Bun.spawnSync(["docker", "ps", "-aq", "--filter", `label=com.docker.compose.project=atac-${task.id}-test`]).stdout.toString().trim();
+    expect(testContainers).toBe("");
+    // The test wrote to its own copy of the volume, so the preview's data is untouched.
+    expect(await ask('tool preview_exec {"command":"cat /data/rows"}')).toContain("preview-row");
+
+    const slow = await ask('tool preview_exec {"command":"sleep 2; echo slept; exit 3","wait":0}');
+    expect(slow).toContain("is still running");
+    const id = slow.match(/Job (\w+):/)![1];
+    const waited = await ask(`tool preview_job {"id":"${id}","wait":30}`);
+    expect(waited).toContain("exited with code 3");
+    expect(waited).toContain("slept");
+
+    await app.previews.stop(task.id);
+  }, 300_000);
+
   test("an agent starts its task's preview once the user approves, and waits until it runs", async () => {
     const [project] = (await call("GET", "/api/projects")).body;
     const task = (await call("POST", "/api/tasks", { projectId: project.id, agentId: "fake", prompt: "preview", start: false })).body;

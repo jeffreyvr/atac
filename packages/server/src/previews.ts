@@ -1,16 +1,24 @@
-import type { Preview, PreviewSharing } from "@atac/shared";
+import type { Preview, PreviewSharing, TaskEventData } from "@atac/shared";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SESSION_COOKIE } from "./auth.ts";
+import { type Job, JobList, streamed } from "./preview-jobs.ts";
 import type { PreviewShares } from "./preview-shares.ts";
 
 const COMPOSE_FILES = [".atac/compose.yaml", ".atac/compose.yml", "compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
 const HEALTH_TIMEOUT_MS = 180_000;
 const CONTAINER_CHECK_EVERY = 3;
 const LOG_LIMIT = 40_000;
+/** The end of a test run's output that the chat shows; the agent and logs keep more. */
+const TEST_OUTPUT_IN_CHAT = 8_000;
 
 export class PreviewError extends Error {}
+
+export type TestConfig = { service: string; command: string; isolated: boolean; setup: string | null; environment: Record<string, string> };
+
+/** Requests under `prefix` go to `port` of `service` instead of the preview's own service, without the prefix. */
+export type PreviewRoute = { prefix: string; service: string; port: number };
 
 export type PreviewConfig = {
   file: string;
@@ -20,7 +28,31 @@ export type PreviewConfig = {
   health: string;
   services: string[];
   shareEnvironment: Record<string, string>;
+  routes: PreviewRoute[];
+  test: TestConfig | null;
 };
+
+function environment(raw: unknown, rel: string, key: string): Record<string, string> {
+  const env = raw ?? {};
+  if (typeof env !== "object" || Array.isArray(env) || Object.values(env).some((v) => v !== null && typeof v === "object"))
+    throw new PreviewError(`${rel}: ${key} must map variable names to values, such as APP_DEBUG: "false"`);
+  return Object.fromEntries(Object.entries(env).map(([k, v]) => [k, v === null ? "" : String(v)]));
+}
+
+function routes(raw: unknown, rel: string, services: string[]): PreviewRoute[] {
+  if (raw === undefined || raw === null) return [];
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new PreviewError(`${rel}: x-atac.preview.routes must map path prefixes to service:port, such as /storage: s3:9000`);
+  return Object.entries(raw)
+    .map(([prefix, target]) => {
+      const m = String(target).match(/^([\w.-]+):(\d+)$/);
+      if (!/^\/[\w.~%!$&'()*+,;=:@/-]*[^/]$/.test(prefix) || prefix.startsWith("/__atac") || !m || !services.includes(m[1]!) || !(Number(m[2]) > 0))
+        throw new PreviewError(
+          `${rel}: x-atac.preview.routes needs a path prefix such as /storage, without a trailing slash, mapped to service:port with one of ${services.join(", ")}`,
+        );
+      return { prefix, service: m[1]!, port: Number(m[2]) };
+    })
+    .sort((a, b) => b.prefix.length - a.prefix.length);
+}
 
 export function readPreviewConfig(dir: string): PreviewConfig | null {
   for (const rel of COMPOSE_FILES) {
@@ -37,13 +69,54 @@ export function readPreviewConfig(dir: string): PreviewConfig | null {
     const services = Object.keys(doc.services ?? {});
     if (!services.includes(p.service) || !(Number(p.port) > 0))
       throw new PreviewError(`${rel}: x-atac.preview needs \`service\` (one of ${services.join(", ") || "no services"}) and its container \`port\``);
-    const shareEnv = p.share?.environment ?? {};
-    if (typeof shareEnv !== "object" || Array.isArray(shareEnv) || Object.values(shareEnv).some((v) => v !== null && typeof v === "object"))
-      throw new PreviewError(`${rel}: x-atac.preview.share.environment must map variable names to values, such as APP_DEBUG: "false"`);
-    const shareEnvironment = Object.fromEntries(Object.entries(shareEnv).map(([k, v]) => [k, v === null ? "" : String(v)]));
-    return { file, service: p.service, port: Number(p.port), setup: p.setup ? String(p.setup) : null, health: String(p.health ?? "/"), services, shareEnvironment };
+    const setup = p.setup ? String(p.setup) : null;
+    const t = doc["x-atac"].test;
+    let test: TestConfig | null = null;
+    if (t) {
+      const service = t.service === undefined ? p.service : t.service;
+      if (!services.includes(service) || typeof t.command !== "string" || !t.command.trim())
+        throw new PreviewError(`${rel}: x-atac.test needs a \`command\`, and its \`service\` must be one of ${services.join(", ")}`);
+      test = {
+        service,
+        command: t.command.trim(),
+        isolated: t.isolated !== false,
+        setup: t.setup === false ? null : t.setup ? String(t.setup) : setup,
+        environment: environment(t.environment, rel, "x-atac.test.environment"),
+      };
+    }
+    return {
+      file,
+      service: p.service,
+      port: Number(p.port),
+      setup,
+      health: String(p.health ?? "/"),
+      services,
+      shareEnvironment: environment(p.share?.environment, rel, "x-atac.preview.share.environment"),
+      routes: routes(p.routes, rel, services),
+      test,
+    };
   }
   return null;
+}
+
+/**
+ * The override ATAC adds to the project's Compose file. Only secret names go in it; Compose reads each value from its own
+ * environment. `publish` lists the container ports to publish on loopback for each service; every other port is dropped.
+ */
+export function overrideYaml(services: string[], publish: Map<string, number[]>, environment: Record<string, string>, secretNames: string[]): string {
+  const envLines = [
+    ...secretNames.map((k) => `      ${k}: ${JSON.stringify(`\${${k}}`)}`),
+    ...Object.entries(environment).map(([k, v]) => `      ${JSON.stringify(k)}: ${JSON.stringify(v)}`),
+  ];
+  const lines = ["services:"];
+  for (const name of services) {
+    lines.push(`  ${JSON.stringify(name)}:`, "    container_name: !reset null");
+    const ports = publish.get(name) ?? [];
+    if (ports.length) lines.push("    ports: !override", ...ports.map((port) => `      - ${JSON.stringify(`127.0.0.1::${port}`)}`));
+    else lines.push("    ports: !reset []");
+    if (envLines.length) lines.push("    environment:", ...envLines);
+  }
+  return lines.join("\n") + "\n";
 }
 
 type State = {
@@ -52,15 +125,19 @@ type State = {
   error: string | null;
   hostPort: number | null;
   proxyPort: number | null;
+  /** Host ports for x-atac.preview.routes, longest prefix first. */
+  routes?: { prefix: string; hostPort: number }[];
   setupDone: boolean;
   log: string;
   booting?: Promise<void>;
   bootedWithShareEnvironment?: boolean;
 };
 
-type Saved = Pick<State, "status" | "url" | "hostPort" | "proxyPort" | "setupDone">;
+type Saved = Pick<State, "status" | "url" | "hostPort" | "proxyPort" | "routes" | "setupDone">;
 
 const project = (taskId: string) => `atac-${taskId}`;
+/** Isolated test runs get a Compose project of their own, so they never share containers or volumes with the preview. */
+const testProject = (taskId: string) => `atac-${taskId}-test`;
 const randomToken = () => Buffer.from(crypto.getRandomValues(new Uint8Array(24))).toString("base64url");
 const isLoopback = (host: string) => /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(host);
 
@@ -214,6 +291,7 @@ function hostPattern(domain: string | undefined): RegExp {
 
 export class PreviewManager {
   private states = new Map<string, State>();
+  private jobs = new JobList();
   private tokens = new Map<string, string>();
   private codes = new Map<string, { taskId: string; expiresAt: number }>();
   private listeners = new Map<string, Server<PreviewWsData>>();
@@ -235,6 +313,7 @@ export class PreviewManager {
       worktreeOf(taskId: string): string | null;
       secretsOf(taskId: string): Promise<Record<string, string>>;
       shares: PreviewShares;
+      onTestRun?(taskId: string, run: Omit<Extract<TaskEventData, { type: "test_run" }>, "type">): void;
     },
   ) {
     this.domain = opts.domain;
@@ -283,7 +362,7 @@ export class PreviewManager {
 
   private save(taskId: string, s: State) {
     mkdirSync(this.dir(taskId), { recursive: true });
-    const saved: Saved = { status: s.status === "starting" ? "stopped" : s.status === "error" ? "stopped" : s.status, url: s.url, hostPort: s.hostPort, proxyPort: s.proxyPort, setupDone: s.setupDone };
+    const saved: Saved = { status: s.status === "starting" ? "stopped" : s.status === "error" ? "stopped" : s.status, url: s.url, hostPort: s.hostPort, proxyPort: s.proxyPort, routes: s.routes, setupDone: s.setupDone };
     writeFileSync(join(this.dir(taskId), "state.json"), JSON.stringify(saved));
   }
 
@@ -307,17 +386,18 @@ export class PreviewManager {
 
   async get(taskId: string): Promise<Preview> {
     const dockerError = await this.checkDocker();
-    if (dockerError) return { status: "unavailable", url: null, error: dockerError };
+    if (dockerError) return { status: "unavailable", url: null, error: dockerError, tests: null };
     const s = this.states.get(taskId);
-    if (s && s.status !== "stopped") return { status: s.status, url: s.url, error: s.error };
     const worktree = this.opts.worktreeOf(taskId);
     let config: PreviewConfig | null = null;
     try {
       config = worktree ? readPreviewConfig(worktree) : null;
     } catch (e) {
-      return { status: "error", url: null, error: (e as Error).message };
+      if (!s || s.status === "stopped") return { status: "error", url: null, error: (e as Error).message, tests: null };
     }
-    return config ? { status: "stopped", url: s?.url ?? null, error: null } : { status: "unconfigured", url: null, error: null };
+    const tests = config?.test ? { command: config.test.command, isolated: config.test.isolated, running: !!this.jobs.running(taskId, "test") } : null;
+    if (s && s.status !== "stopped") return { status: s.status, url: s.url, error: s.error, tests };
+    return config ? { status: "stopped", url: s?.url ?? null, error: null, tests } : { status: "unconfigured", url: null, error: null, tests: null };
   }
 
   lastUserOrigin: URL | null = null;
@@ -396,8 +476,13 @@ export class PreviewManager {
     return server.port!;
   }
 
+  private composeCmd(taskId: string, config: PreviewConfig, isolated = false): string[] {
+    const [name, override] = isolated ? [testProject(taskId), "test-override.yaml"] : [project(taskId), "override.yaml"];
+    return ["docker", "compose", "-p", name, "-f", config.file, "-f", join(this.dir(taskId), override)];
+  }
+
   private async compose(taskId: string, worktree: string, config: PreviewConfig, args: string[], s: State, secrets: Record<string, string>) {
-    const cmd = ["docker", "compose", "-p", project(taskId), "-f", config.file, "-f", join(this.dir(taskId), "override.yaml"), ...args];
+    const cmd = [...this.composeCmd(taskId, config), ...args];
     this.appendLog(s, `$ docker compose ${args.join(" ")}\n`);
     // Secrets reach Compose only through its environment, for ${NAME} in the file and for the services below, so their
     // values are never written to disk. Compose doesn't print them, but a failing command might, so the log hides them.
@@ -410,24 +495,23 @@ export class PreviewManager {
 
   private async boot(taskId: string, worktree: string, config: PreviewConfig, s: State) {
     const secrets = await this.opts.secretsOf(taskId);
-    // Only the names go in the file; Compose reads each value from its own environment.
     s.bootedWithShareEnvironment = this.opts.shares.active(taskId).length > 0;
-    const shared = s.bootedWithShareEnvironment ? Object.entries(config.shareEnvironment).map(([k, v]) => `      ${JSON.stringify(k)}: ${JSON.stringify(v)}`) : [];
-    const envLines = [...Object.keys(secrets).map((k) => `      ${k}: ${JSON.stringify(`\${${k}}`)}`), ...shared, `      ATAC_PREVIEW_URL: ${JSON.stringify(s.url)}`];
-    const lines = ["services:"];
-    for (const name of config.services) {
-      lines.push(`  ${JSON.stringify(name)}:`, "    container_name: !reset null");
-      if (name === config.service) lines.push("    ports: !override", `      - ${JSON.stringify(`127.0.0.1::${config.port}`)}`);
-      else lines.push("    ports: !reset []");
-      lines.push("    environment:", ...envLines);
-    }
+    const publish = new Map<string, number[]>([[config.service, [config.port]]]);
+    for (const r of config.routes) publish.set(r.service, [...new Set([...(publish.get(r.service) ?? []), r.port])]);
+    const env = { ...(s.bootedWithShareEnvironment ? config.shareEnvironment : {}), ...(s.url && { ATAC_PREVIEW_URL: s.url }) };
     mkdirSync(this.dir(taskId), { recursive: true });
-    writeFileSync(join(this.dir(taskId), "override.yaml"), lines.join("\n") + "\n");
+    writeFileSync(join(this.dir(taskId), "override.yaml"), overrideYaml(config.services, publish, env, Object.keys(secrets)));
 
     await this.compose(taskId, worktree, config, ["up", "-d", "--build", "--remove-orphans"], s, secrets);
     const port = (await this.compose(taskId, worktree, config, ["port", config.service, String(config.port)], s, secrets)).trim().split(":").pop();
     s.hostPort = Number(port);
     if (!s.hostPort) throw new PreviewError(`Service ${config.service} doesn't publish port ${config.port}`);
+    s.routes = [];
+    for (const r of config.routes) {
+      const hostPort = Number((await this.compose(taskId, worktree, config, ["port", r.service, String(r.port)], s, secrets)).trim().split(":").pop());
+      if (!hostPort) throw new PreviewError(`Service ${r.service} doesn't publish port ${r.port} for the route ${r.prefix}`);
+      s.routes.push({ prefix: r.prefix, hostPort });
+    }
     if (config.setup && !s.setupDone) {
       await this.compose(taskId, worktree, config, ["exec", "-T", config.service, "sh", "-c", config.setup], s, secrets);
       s.setupDone = true;
@@ -478,7 +562,9 @@ export class PreviewManager {
     if (s) s.status = "stopped";
     this.listeners.get(taskId)?.stop(true);
     this.listeners.delete(taskId);
+    await this.jobs.clear(taskId);
     await run(["docker", "compose", "-p", project(taskId), "down", "-v", "--remove-orphans", "--timeout", "2"]).catch(() => {});
+    await run(["docker", "compose", "-p", testProject(taskId), "down", "-v", "--remove-orphans", "--timeout", "2"]).catch(() => {});
     this.states.delete(taskId);
     this.tokens.delete(taskId);
     this.opts.shares.removeTask(taskId);
@@ -490,6 +576,93 @@ export class PreviewManager {
     if (!s) return "";
     const r = await run(["docker", "compose", "-p", project(taskId), "logs", "--no-color", "--timestamps", "--tail", String(opts.tail ?? 200), ...(opts.service ? [opts.service] : [])]);
     return `${s.log}${r.out.trim() ? `\n--- container logs ---\n${redact(r.out, await this.opts.secretsOf(taskId))}` : ""}`;
+  }
+
+  private configFor(taskId: string): { worktree: string; config: PreviewConfig } {
+    const worktree = this.opts.worktreeOf(taskId);
+    if (!worktree) throw new PreviewError("This task is closed");
+    const config = readPreviewConfig(worktree);
+    if (!config) throw new PreviewError("No Compose file in this task has an x-atac.preview block");
+    return { worktree, config };
+  }
+
+  async exec(taskId: string, service: string | undefined, command: string): Promise<Job> {
+    const { worktree, config } = this.configFor(taskId);
+    const target = service ?? config.service;
+    if (!config.services.includes(target)) throw new PreviewError(`service must be one of ${config.services.join(", ")}`);
+    if (this.states.get(taskId)?.status !== "running") throw new PreviewError("The preview isn't running");
+    const secrets = await this.opts.secretsOf(taskId);
+    const env = { ...secrets, ...composeVars(this.states.get(taskId)?.url ?? null) };
+    const cmd = [...this.composeCmd(taskId, config), "exec", "-T", target, "sh", "-c", command];
+    return this.jobs.start(taskId, { kind: "exec", service: target, command, isolated: false }, (append, track) => streamed(cmd, worktree, env, append, track));
+  }
+
+  /**
+   * Runs x-atac.test. An isolated run starts a throwaway copy of the app as its own Compose project, with its own empty
+   * volumes, runs the setup and the tests in it, and deletes it, so tests never touch the preview's data.
+   */
+  async runTests(taskId: string): Promise<Job> {
+    const running = this.jobs.running(taskId, "test");
+    if (running) return running;
+    const { worktree, config } = this.configFor(taskId);
+    const test = config.test;
+    if (!test) throw new PreviewError("This project has no x-atac.test block, so ATAC doesn't know how to run its tests");
+    const s = this.states.get(taskId);
+    if (!test.isolated && s?.status !== "running") throw new PreviewError("The tests run in the preview (x-atac.test.isolated is false), so start the preview first");
+    const secrets = await this.opts.secretsOf(taskId);
+    const env = { ...secrets, ...composeVars(s?.url ?? null) };
+    const base = this.composeCmd(taskId, config, test.isolated);
+    const exec = (script: string) => [...base, "exec", "-T", test.service, "sh", "-c", script];
+
+    let steps: Parameters<JobList["start"]>[2];
+    if (!test.isolated) steps = (append, track) => streamed(exec(test.command), worktree, env, append, track);
+    else {
+      mkdirSync(this.dir(taskId), { recursive: true });
+      const vars = { ...test.environment, ...(s?.url && { ATAC_PREVIEW_URL: s.url }), ATAC_TEST: "1" };
+      writeFileSync(join(this.dir(taskId), "test-override.yaml"), overrideYaml(config.services, new Map(), vars, Object.keys(secrets)));
+      steps = async (append, track) => {
+        const step = async (cmd: string[]) => {
+          append(`$ docker compose ${cmd.slice(base.length).join(" ")}\n`);
+          return streamed(cmd, worktree, env, append, track);
+        };
+        try {
+          const up = await step([...base, "up", "-d", "--build", "--remove-orphans"]);
+          if (up !== 0) throw new PreviewError("The test copy of the app didn't start. Its output is above.");
+          if (test.setup && (await step(exec(test.setup))) !== 0) throw new PreviewError("The setup failed in the test copy of the app. Its output is above.");
+          return await step(exec(test.command));
+        } finally {
+          await run([...base, "down", "-v", "--remove-orphans", "--timeout", "2"], worktree, env);
+        }
+      };
+    }
+    const runId = crypto.randomUUID().slice(0, 8);
+    this.opts.onTestRun?.(taskId, { runId, status: "running", command: test.command, isolated: test.isolated });
+    return this.jobs.start(taskId, { kind: "test", service: test.service, command: test.command, isolated: test.isolated }, steps, (job) =>
+      this.opts.onTestRun?.(taskId, {
+        runId,
+        status: job.status,
+        command: job.command,
+        isolated: job.isolated,
+        ...(job.exitCode !== null && { exitCode: job.exitCode }),
+        durationMs: (job.finishedAt ?? Date.now()) - job.startedAt,
+        output: redact(job.output.slice(-TEST_OUTPUT_IN_CHAT), secrets),
+      }),
+    );
+  }
+
+  async job(taskId: string, id?: string): Promise<Job | null> {
+    const job = this.jobs.get(taskId, id);
+    return job && { ...job, output: redact(job.output, await this.opts.secretsOf(taskId)) };
+  }
+
+  async waitFor(taskId: string, id: string, ms: number): Promise<Job | null> {
+    const job = this.jobs.get(taskId, id);
+    if (job) await Promise.race([job.done, Bun.sleep(ms)]);
+    return this.job(taskId, id);
+  }
+
+  cancelJob(taskId: string, id: string) {
+    this.jobs.get(taskId, id)?.cancel();
   }
 
   sharing(taskId: string, origin: URL): PreviewSharing {
@@ -627,7 +800,12 @@ export class PreviewManager {
     if (s?.status !== "running" || !s.hostPort)
       return page(503, "This preview isn't running", owner ? "Start it from the task's Preview tab in ATAC." : "Ask the person who shared it to start it again.");
 
+    const route = s.routes?.find((r) => url.pathname === r.prefix || url.pathname.startsWith(`${r.prefix}/`));
+    const upstreamPort = route?.hostPort ?? s.hostPort;
+    const upstreamPath = route ? url.pathname.slice(route.prefix.length) || "/" : url.pathname;
+
     const headers = new Headers(req.headers);
+    if (route) headers.set("x-forwarded-prefix", route.prefix);
     const kept = cookies.filter((c) => !c.startsWith(`${SESSION_COOKIE}=`) && !c.startsWith("atac_preview_"));
     if (kept.length) headers.set("cookie", kept.join("; "));
     else headers.delete("cookie");
@@ -637,7 +815,7 @@ export class PreviewManager {
 
     if (req.headers.get("upgrade")?.toLowerCase() === "websocket") {
       const protocols = (req.headers.get("sec-websocket-protocol") ?? "").split(",").map((p) => p.trim()).filter(Boolean);
-      const data = await connectUpstream(`ws://127.0.0.1:${s.hostPort}${url.pathname}${url.search}`, headers, protocols);
+      const data = await connectUpstream(`ws://127.0.0.1:${upstreamPort}${upstreamPath}${url.search}`, headers, protocols);
       if (!data) return page(502, "The app isn't answering", "Check the preview logs in ATAC.");
       const chosen = data.upstream.protocol;
       if (server.upgrade(req, { data, headers: chosen ? { "sec-websocket-protocol": chosen } : undefined })) return undefined as unknown as Response;
@@ -647,7 +825,7 @@ export class PreviewManager {
 
     let res: Response;
     try {
-      res = await fetch(`http://127.0.0.1:${s.hostPort}${url.pathname}${url.search}`, {
+      res = await fetch(`http://127.0.0.1:${upstreamPort}${upstreamPath}${url.search}`, {
         method: req.method,
         headers,
         body: req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer(),

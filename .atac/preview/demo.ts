@@ -80,6 +80,31 @@ for (const [name, titles] of Object.entries(PROJECTS_OLDEST_FIRST)) {
   }
 }
 
+// A task whose agent ran the project's tests, once failing and once passing, for the chat's and Review's test cards.
+const tested = await api("/api/tasks", { projectId: projectIds.website, agentId: "demo", prompt: "", title: "Validate the signup form", start: false });
+writeFileSync(join(tested.worktree, "signup.ts"), "export const validEmail = (s: string) => /^[^@\\s]+@[^@\\s]+$/.test(s);\n");
+const addToTested = (data: unknown) => (app.tasks as unknown as { append(id: string, data: unknown): void }).append(tested.id, data);
+const say = (text: string) => addToTested({ type: "update", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text } } });
+const phpunit = "php vendor/bin/phpunit";
+addToTested({ type: "prompt", text: "Validate the email on the signup form, and run the tests before you're done." });
+say("I added the email check. Running the tests in a throwaway copy of the app.");
+addToTested({ type: "test_run", runId: "demo1", status: "running", command: phpunit, isolated: true });
+addToTested({
+  type: "test_run",
+  runId: "demo1",
+  status: "failed",
+  command: phpunit,
+  isolated: true,
+  exitCode: 1,
+  durationMs: 48_200,
+  output: "PHPUnit 11.5.2\n\n..F.......\n\n1) Tests\\Feature\\SignupTest::test_rejects_invalid_email\nFailed asserting that 302 is identical to 422.\n\nFAILURES!\nTests: 10, Assertions: 24, Failures: 1.\n",
+});
+say("One test failed: the form redirected instead of answering 422. I fixed the response and ran them again.");
+addToTested({ type: "test_run", runId: "demo2", status: "running", command: phpunit, isolated: true });
+addToTested({ type: "test_run", runId: "demo2", status: "passed", command: phpunit, isolated: true, exitCode: 0, durationMs: 46_900, output: "PHPUnit 11.5.2\n\n..........\n\nOK (10 tests, 25 assertions)\n" });
+say("All 10 tests pass now.");
+addToTested({ type: "stop", stopReason: "end_turn" });
+
 // A thread as long as the longest real ones (about 2,000 events, megabytes of tool output) to try history paging on.
 const LONG_TURNS = 40;
 const long = await api("/api/tasks", { projectId: projectIds.atac, agentId: "demo", prompt: "", title: "A long thread to scroll back through", start: false });

@@ -75,6 +75,7 @@ export function startServer(opts: ServerOptions) {
     worktreeOf: (id) => tasks.worktree(id),
     secretsOf: (id) => secrets.previewValues(projectOf(id), () => github.token()),
     shares: previewShares,
+    onTestRun: (id, run) => tasks.testRun(id, run),
   });
   const previewDomain = new PreviewDomain(opts.previewDomain, opts.origins?.[0], (domain) => previews.setDomain(domain));
   tasks.subscribe({
@@ -427,6 +428,10 @@ export function startServer(opts: ServerOptions) {
         if (action === "start") return json(await previews.start(id, new URL(req.headers.get("origin") ?? url.origin)));
         if (action === "stop") {
           await previews.stop(id);
+          return json(await previews.get(id));
+        }
+        if (action === "tests") {
+          await previews.runTests(id);
           return json(await previews.get(id));
         }
       }

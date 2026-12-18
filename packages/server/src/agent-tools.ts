@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { UserError } from "./errors.ts";
 import { worktreeFile } from "./files.ts";
+import type { Job } from "./preview-jobs.ts";
 import type { PreviewManager } from "./previews.ts";
 import { commitMessage, type Publisher } from "./publish.ts";
 import { captureScreenshot } from "./screenshot.ts";
@@ -23,6 +24,22 @@ function previewPath(v: unknown): string {
   const path = typeof v === "string" && v ? v : "/";
   if (!path.startsWith("/") || path.startsWith("//") || /[\s\\]/.test(path)) throw new UserError("path must be a path on the preview, such as /login");
   return path;
+}
+
+const waitMs = (body: Record<string, unknown>) => clamp(body.wait, 0, 3600, 120) * 1000;
+
+function describeJob(job: Job | null): string {
+  if (!job) return "The job is gone.";
+  const seconds = Math.round(((job.finishedAt ?? Date.now()) - job.startedAt) / 1000);
+  const where = job.kind === "test" ? (job.isolated ? "the tests, in a throwaway copy of the app," : "the tests, in the preview,") : `\`${job.command}\` in ${job.service}`;
+  const state =
+    job.status === "running"
+      ? `is still running after ${seconds}s. Wait for it with preview_job { "id": "${job.id}" }, or stop it with cancel: true.`
+      : job.status === "error"
+        ? `couldn't finish after ${seconds}s.`
+        : `exited with code ${job.exitCode} after ${seconds}s.`;
+  const output = job.output.length > MAX_TEXT ? `(the first ${job.output.length - MAX_TEXT} characters are cut)\n${job.output.slice(-MAX_TEXT)}` : job.output;
+  return `Job ${job.id}: ${where} ${state}\n\n${output.trim() ? output : "(no output yet)"}`;
 }
 
 const caption = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 500) : undefined);
@@ -70,6 +87,9 @@ export class AgentTools {
     if (tool === "fetch-preview") return Response.json(await this.fetchPreview(taskId, body));
     if (tool === "share") return Response.json(await this.share(taskId, worktree, body));
     if (tool === "request-secrets") return Response.json(await this.requestSecrets(taskId, body));
+    if (tool === "preview-exec") return Response.json(await this.previewExec(taskId, body));
+    if (tool === "run-tests") return Response.json(await this.runTests(taskId, body));
+    if (tool === "preview-job") return Response.json(await this.previewJob(taskId, body));
     if (tool === "push") {
       if (!commitMessage(body.message)) throw new UserError("message is required: the commit message for the whole task");
       const pushed = await this.publisher.push(taskId, body.message);
@@ -112,6 +132,27 @@ export class AgentTools {
     if (done.status === "running") return { text: "The preview is running. Take screenshots with screenshot_preview; the user can open it from the Preview tab." };
     const log = (await this.previews.logs(taskId)).trim().split("\n").slice(-30).join("\n");
     throw new UserError(`The preview didn't start: ${done.error ?? done.status}.${log ? `\nLast lines of its log:\n${log}` : ""}`);
+  }
+
+  private async previewExec(taskId: string, body: Record<string, unknown>) {
+    if (typeof body.command !== "string" || !body.command.trim()) throw new UserError("command is required: the shell command to run in the service");
+    const service = typeof body.service === "string" && body.service ? body.service : undefined;
+    if ((await this.previews.get(taskId)).status !== "running") throw new UserError(NOT_RUNNING);
+    const job = await this.previews.exec(taskId, service, body.command);
+    return { text: describeJob(await this.previews.waitFor(taskId, job.id, waitMs(body))) };
+  }
+
+  private async runTests(taskId: string, body: Record<string, unknown>) {
+    const job = await this.previews.runTests(taskId);
+    return { text: describeJob(await this.previews.waitFor(taskId, job.id, waitMs(body))) + "\nThe user sees the result in the chat." };
+  }
+
+  private async previewJob(taskId: string, body: Record<string, unknown>) {
+    const id = typeof body.id === "string" && body.id ? body.id : undefined;
+    const job = await this.previews.job(taskId, id);
+    if (!job) throw new UserError(id ? `No job ${id} in this task. ATAC keeps the last 20 jobs until it restarts.` : "This task has no jobs yet. Start one with preview_exec or run_tests.");
+    if (body.cancel === true) this.previews.cancelJob(taskId, job.id);
+    return { text: describeJob(await this.previews.waitFor(taskId, job.id, body.cancel === true ? 15_000 : waitMs(body))) };
   }
 
   private async requestSecrets(taskId: string, body: Record<string, unknown>) {

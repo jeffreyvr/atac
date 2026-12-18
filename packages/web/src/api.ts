@@ -124,6 +124,7 @@ export const api = {
   preview: (taskId: string) => get<Preview>(`/api/tasks/${taskId}/preview`),
   startPreview: (taskId: string) => post<Preview>(`/api/tasks/${taskId}/preview/start`),
   stopPreview: (taskId: string) => post<Preview>(`/api/tasks/${taskId}/preview/stop`),
+  runTests: (taskId: string) => post<Preview>(`/api/tasks/${taskId}/preview/tests`),
   previewLogs: (taskId: string) => get<string>(`/api/tasks/${taskId}/preview/logs`),
   previewOpenUrl: (taskId: string) => `/api/tasks/${taskId}/preview/open`,
 };

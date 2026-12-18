@@ -60,7 +60,7 @@ type Listener = { onEvent(taskId: string, event: TaskEvent): void; onTask(task: 
 export const AGENT_BRIEF = `You are working in an ATAC task: a git worktree whose chat the user follows in ATAC's web app, often on a phone, without access to your screen or the worktree's files.
 
 - Show the user what you made instead of only describing it. Call the atac MCP tool share_file for an image or file in the worktree, and screenshot_preview to capture the task's running preview, the app ATAC starts with Docker Compose; start_preview starts it, after the user approves. After a visible UI change, when the project has a preview, share a screenshot of the result.
-- To debug the preview, read its logs with preview_logs, and request its pages and APIs as the signed-in user with fetch_preview. After changing the Compose file, a Dockerfile or dependencies, rebuild it with restart_preview.
+- To debug the preview, read its logs with preview_logs, and request its pages and APIs as the signed-in user with fetch_preview. Run commands in its containers, such as a migration or one test, with preview_exec rather than calling docker yourself, and run the project's tests with run_tests, which uses the x-atac.test block of the Compose file and a throwaway copy of the app, so the tests never touch the preview's data. Neither has a time limit: preview_job waits for a long run. After changing the Compose file, a Dockerfile or dependencies, rebuild it with restart_preview.
 - When the preview needs a real secret, such as a license key, API key, or token, call request_secrets. It shows the user a form, keeps the values out of the chat and the worktree, and gives them to the preview as environment variables. Never ask the user to paste a secret into the chat or put it in a file in the worktree.
 - Markdown images and links in your replies that use worktree paths, such as ![Login page](docs/login.png), show inline in the chat.
 - ATAC commits your changes to this task's branch at the end of every turn, so you don't need to commit. The worktree has its own branch, made from the task's base branch. Don't check out the base branch or merge into it with git; ATAC merges it when the user asks.
@@ -282,8 +282,8 @@ export class TaskManager {
       const agent = await this.ensureAgent(row);
       await this.applyConfig(this.row(taskId), agent);
       const stopReason = await agent.prompt(text, files, this.mcpServers(taskId).length ? AGENT_BRIEF : undefined);
-      const summary = text.split("\n")[0] || `Attached ${attachments.map((a) => a.name).join(", ")}`;
-      await gitOps.checkpoint(row.worktree, `ATAC turn: ${summary.slice(0, 60)}`);
+      // The title stays neutral: the user's message often holds instructions or names that don't belong in git history.
+      await gitOps.checkpoint(row.worktree, `ATAC: turn ${this.turnCount(taskId)}`);
       this.append(taskId, { type: "stop", stopReason });
       this.setStatus(taskId, "idle");
       this.mergesFromReview.delete(taskId);
@@ -625,6 +625,14 @@ export class TaskManager {
   mcpServers: (taskId: string) => McpServer[] = () => [];
   /** Extra environment for agents, set by the server: the GitHub token, when shared. */
   agentEnv: () => Promise<Record<string, string>> = async () => ({});
+
+  private turnCount(taskId: string): number {
+    return this.db.query<{ n: number }, [string]>(`SELECT COUNT(*) AS n FROM events WHERE task_id = ? AND data LIKE '{"type":"prompt"%'`).get(taskId)?.n ?? 0;
+  }
+
+  testRun(taskId: string, data: Omit<Extract<TaskEventData, { type: "test_run" }>, "type">) {
+    this.append(taskId, { type: "test_run", ...data });
+  }
 
   media(taskId: string, data: Omit<Extract<TaskEventData, { type: "media" }>, "type">) {
     this.append(taskId, { type: "media", ...data });

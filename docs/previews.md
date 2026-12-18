@@ -22,6 +22,10 @@ x-atac:
     port: 8000         # the port your app listens on inside that service
     setup: ./setup.sh  # optional: runs once, after the first start
     health: /          # optional: the page ATAC waits for before it opens the preview
+    routes:            # optional: paths that go to another service
+      /storage: s3:9000
+  test:                # optional: how to run the project's tests
+    command: php vendor/bin/phpunit
 ```
 
 You don't have to write this yourself. On a task's Preview tab, choose Set up with an agent. ATAC starts a task where an agent writes the file and checks that the preview starts.
@@ -39,13 +43,14 @@ ATAC comes with templates in [`packages/server/templates/previews`](../packages/
 ### How ATAC runs your Compose file
 
 - **Every task gets its own copy.** ATAC runs `docker compose up -d --build` in the task's worktree under its own project name, `atac-<task>`. Containers, networks, and named volumes belong to that task, and ATAC deletes them when you merge or discard the task.
-- **ATAC publishes one port.** It removes every `ports` mapping and `container_name` from the file, and publishes only `port` of `service` on the server's loopback address. The browser reaches the app through ATAC's proxy.
+- **ATAC publishes one port, and the ports of your routes.** It removes every `ports` mapping and `container_name` from the file, and publishes only `port` of `service`, and the ports that `routes` names, on the server's loopback address. The browser reaches the app through ATAC's proxy.
 - **ATAC sets these variables:**
 
   | Variable | Value | Where |
   | --- | --- | --- |
   | `ATAC_PREVIEW_URL` | The address the browser uses, such as `https://<task>.preview.example.com` | Every service, and `${ATAC_PREVIEW_URL}` in the Compose file |
   | `ATAC_UID`, `ATAC_GID` | The user and group ATAC runs as | `${ATAC_UID}` in the Compose file |
+  | `ATAC_TEST` | `1` | Every service of a throwaway test copy |
   | Your secrets | Their values | Every service, `${NAME}` in the Compose file, and build args |
 
 - **The proxy forwards how the browser connected.** The app gets `X-Forwarded-Proto`, `X-Forwarded-Host`, and `X-Forwarded-Port`. Behind a TLS proxy on the same machine, such as Caddy, these say `https` and the public host. Tell the framework to trust the proxy, or set its base URL from `ATAC_PREVIEW_URL`. Otherwise the app builds `http://` links on an `https` page, and the browser blocks them as mixed content.
@@ -70,8 +75,50 @@ Follow these so that previews start quickly and leave the worktree clean:
 - **Vite rejects unknown host names.** Vite 4.5.6, 5.4.12, 6.0.9 and later check the host name. Set `server: { allowedHosts: true }` in the Vite config, and start Vite with `--host 0.0.0.0`.
 - **Django checks the host and the origin.** Set `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS`, and `SECURE_PROXY_SSL_HEADER` from `ATAC_PREVIEW_URL`. The Django template shows how.
 - **Rails blocks unknown host names in development.** Add the preview's host to `config.hosts`.
-- **A second server is out of reach.** ATAC publishes one port, so the browser can't reach a second server, such as a separate Vite dev server for a Laravel app. Build assets in `setup`, or let the main server proxy to the second one.
+- **A second server needs a route.** The browser reaches only `service` and the services in `routes`. For a separate Vite dev server or an S3-compatible store, add a route for it, or build assets in `setup`.
 - **`setup` runs once.** It runs after the first start and doesn't run again when the preview restarts. Make it safe to run again anyway, because a failed first start runs it again.
+
+### Send paths to other services
+
+Some apps need the browser to reach a second service, such as image storage in MinIO. Map a path prefix to `service:port` under `routes`:
+
+```yaml
+x-atac:
+  preview:
+    service: web
+    port: 8000
+    routes:
+      /storage: s3:9000
+```
+
+ATAC's proxy then sends `/storage/photos/cat.jpg` to `s3` on port 9000 as `/photos/cat.jpg`, and sets `X-Forwarded-Prefix: /storage`. The longest matching prefix wins. Requests to other paths, including `/storagex`, go to `service`. WebSockets follow the same routes. Build the browser's URLs from `ATAC_PREVIEW_URL`, such as `${ATAC_PREVIEW_URL}/storage`.
+
+## Run tests
+
+Add an `x-atac.test` block, and ATAC can run the project's tests:
+
+```yaml
+x-atac:
+  preview:
+    service: web
+    port: 8000
+    setup: composer install && php artisan migrate --force
+  test:
+    command: php vendor/bin/phpunit
+    service: web        # optional: defaults to the preview's service
+    isolated: true      # optional: defaults to true
+    setup: composer install && php artisan migrate --force   # optional: defaults to the preview's setup; false skips it
+    environment:        # optional: extra variables for the test copy
+      APP_ENV: testing
+```
+
+By default, the tests run in a throwaway copy of the app. ATAC starts every service of the Compose file as a separate Compose project, `atac-<task>-test`, with empty named volumes and no published ports. It runs `setup` and then `command` in `service`, and deletes the copy and its volumes when the tests end, whether they pass or not. The tests get their own database, so they can't touch the preview's data. Set `depends_on` with `condition: service_healthy` on the app's service, so the database is ready when the tests start.
+
+A throwaway copy installs dependencies again, so it's slower. With `isolated: false`, the tests run in the running preview, as `docker compose exec` does. That's faster, but the tests then share the preview's database and files.
+
+`command` and `setup` run with `sh -c`, and ATAC doesn't interpolate them, so write `$VAR`, not `$$VAR`.
+
+To run the tests, choose Run the tests on the task's Review tab, or the flask on the Preview tab. Agents run them with `run_tests`. The result shows in the chat, and the latest result shows on the Review tab, above the changes. A run has no time limit.
 
 ## Open a preview
 
@@ -132,6 +179,11 @@ Agents work with the preview through ATAC's tools:
 | `screenshot_preview` | Takes a screenshot, and lists console errors and failed or blocked requests. With `public`, it opens the preview's public address signed in, as your browser does. |
 | `fetch_preview` | Sends a request through the proxy, signed in, as your browser would. |
 | `preview_logs` | Reads ATAC's start log and the containers' logs. |
+| `preview_exec` | Runs a shell command in a service of the running preview, such as a migration or a single test. |
+| `run_tests` | Runs `x-atac.test`, and shows the result in the chat. |
+| `preview_job` | Waits for a command or test run that's still going, or stops it. |
 | `request_secrets` | Asks you for secrets in a form. |
+
+`preview_exec` and `run_tests` wait up to two minutes by default. A longer command keeps running with no time limit, and the agent waits for it with `preview_job`. The output hides secret values as `[NAME]`.
 
 Screenshots need Chrome or Chromium on the server. On Linux, the installer installs Playwright's headless Chromium and its system libraries when you choose Docker for previews. Without a Chrome that starts, ATAC runs Chrome in Docker, which is slower. If Playwright's Chromium is installed but can't start, ATAC says so when it starts. Install the libraries that Chromium needs with `sudo npx playwright install-deps chromium`.

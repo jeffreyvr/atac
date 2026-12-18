@@ -58,6 +58,50 @@ const tools = [
     },
   },
   {
+    name: "preview_exec",
+    description:
+      "Run a shell command in a service of this task's running preview, as `docker compose exec` does, such as `php artisan migrate`, `npm test` or `python manage.py shell -c '...'`. " +
+      "The command runs with the service's environment, including the project's secrets and ATAC_PREVIEW_URL, and sees the preview's database and files. " +
+      "The call waits up to `wait` seconds and returns the exit code and output. A longer command keeps running with no time limit: the result gives its job id, and preview_job waits for it. Secret values in the output show as [NAME]. " +
+      "Use it instead of calling docker yourself. For the project's test suite, prefer run_tests.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        command: { type: "string", description: "The shell command, run with sh -c in the service's working directory." },
+        service: { type: "string", description: "The Compose service to run it in. Defaults to the preview's service." },
+        wait: { type: "number", description: "Seconds to wait for the command to finish, 0 to 3600. Defaults to 120. Use less if your client limits how long a tool call may take." },
+      },
+      required: ["command"],
+    },
+  },
+  {
+    name: "run_tests",
+    description:
+      "Run the project's tests, the command in the x-atac.test block of the preview's Compose file. " +
+      "By default ATAC starts a throwaway copy of the app with its own empty database and volumes, runs the preview's setup and then the tests in it, and deletes it afterwards, so the tests never touch the preview's data. " +
+      "With isolated: false in x-atac.test, they run in the running preview instead. The user sees the result in the chat and on the Review tab. " +
+      "The call waits up to `wait` seconds; a longer run keeps going, and preview_job waits for it. If the project has no x-atac.test block, add one, or ask the user to.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        wait: { type: "number", description: "Seconds to wait for the run to finish, 0 to 3600. Defaults to 120." },
+      },
+    },
+  },
+  {
+    name: "preview_job",
+    description:
+      "Wait for a job that preview_exec or run_tests started, and get its exit code and output so far. Without an id, it picks the latest job. With cancel: true, it stops the job.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "The job id from preview_exec or run_tests. Defaults to the latest job." },
+        wait: { type: "number", description: "Seconds to wait for the job to finish, 0 to 3600. Defaults to 120." },
+        cancel: { type: "boolean", description: "Stop the job." },
+      },
+    },
+  },
+  {
     name: "start_preview",
     description:
       "Start this task's preview, the app ATAC runs with Docker Compose from the worktree, and wait until it is up (a first start can take minutes). " +
@@ -165,6 +209,9 @@ const ROUTES: Record<string, string> = {
   share_file: "share",
   preview_logs: "preview-logs",
   fetch_preview: "fetch-preview",
+  preview_exec: "preview-exec",
+  run_tests: "run-tests",
+  preview_job: "preview-job",
   request_secrets: "request-secrets",
   push_branch: "push",
   open_pull_request: "pull-request",

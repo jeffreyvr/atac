@@ -1,5 +1,5 @@
 import type { Preview, Task } from "@atac/shared";
-import { ArrowLeft, ArrowRight, Container, ExternalLink, KeyRound, Play, Share2, RotateCw, ScrollText, Sparkles, Square, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Container, ExternalLink, FlaskConical, KeyRound, Play, Share2, RotateCw, ScrollText, Sparkles, Square, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "./api.ts";
 import { Alert, Button, Dialog, errorMessage, IconButton, Loader } from "./components/index.ts";
@@ -44,16 +44,17 @@ export function PreviewPanel({ task, active, onTaskCreated }: { task: Task; acti
   const reload = () => (reportedNav ? tell("reload") : setHomeLoads((f) => f + 1));
 
   const starting = preview?.status === "starting";
+  const testing = !!preview?.tests?.running;
   const logsOpen = logs !== null;
 
   useEffect(() => {
-    if (!starting && !logsOpen) return;
+    if (!starting && !testing && !logsOpen) return;
     const t = setInterval(() => {
-      if (starting) void refresh();
+      if (starting || testing) void refresh();
       if (logsOpen) api.previewLogs(task.id).then(setLogs, () => {});
     }, 1500);
     return () => clearInterval(t);
-  }, [starting, logsOpen, refresh, task.id]);
+  }, [starting, testing, logsOpen, refresh, task.id]);
 
   async function act(fn: () => Promise<Preview>) {
     setBusy(true);
@@ -127,6 +128,15 @@ export function PreviewPanel({ task, active, onTaskCreated }: { task: Task; acti
           {(reportedNav?.href ?? url)?.replace(/^https?:\/\//, "")}
         </span>
         {status !== "unavailable" && !closed && <IconButton icon={Share2} label="Share" size="sm" onClick={() => setShareOpen(true)} />}
+        {preview.tests && (
+          <IconButton
+            icon={preview.tests.running ? Loader : FlaskConical}
+            label={preview.tests.running ? "The tests are running; the result shows in the chat" : "Run the tests; the result shows in the chat"}
+            size="sm"
+            disabled={busy || preview.tests.running || (!preview.tests.isolated && status !== "running")}
+            onClick={() => act(() => api.runTests(task.id))}
+          />
+        )}
         <IconButton icon={KeyRound} label="Secrets" size="sm" onClick={() => setSecretsOpen(true)} />
         {status !== "unavailable" && (
           <IconButton icon={ScrollText} label="Logs" size="sm" onClick={openLogs} />

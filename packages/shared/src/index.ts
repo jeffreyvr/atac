@@ -76,6 +76,8 @@ export type TaskEventData =
   | { type: "secrets_request"; requestId: string; reason?: string; secrets: SecretRequestItem[] }
   /** Only the names the user saved; values never enter the event log. `null` when they declined or the turn ended. */
   | { type: "secrets_resolved"; requestId: string; provided: string[] | null }
+  /** A test run's start (status "running") and its end, which share a runId. */
+  | { type: "test_run"; runId: string; status: TestRunStatus; command: string; isolated: boolean; exitCode?: number; durationMs?: number; output?: string }
   | { type: "stop"; stopReason: StopReason }
   | { type: "error"; message: string }
   | { type: "status"; status: TaskStatus };
@@ -122,7 +124,16 @@ export type PreviewGitHub = { on: boolean; login: string | null; overriddenBySec
 
 export type PreviewStatus = "unavailable" | "unconfigured" | "stopped" | "starting" | "running" | "error";
 
-export type Preview = { status: PreviewStatus; url: string | null; error: string | null };
+/** `error` means ATAC couldn't run the command, such as when the Compose project failed to start. */
+export type TestRunStatus = "running" | "passed" | "failed" | "error";
+
+/** `tests` is the project's `x-atac.test` config, or null when it has none. */
+export type Preview = {
+  status: PreviewStatus;
+  url: string | null;
+  error: string | null;
+  tests: { command: string; isolated: boolean; running: boolean } | null;
+};
 
 export type AuthState = { authenticated: boolean; hasCredentials: boolean };
 

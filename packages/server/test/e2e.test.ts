@@ -974,7 +974,7 @@ test("tasks push, open a pull request, and merge with errors that name the probl
   expect(pulls).toHaveLength(1);
   expect((await call("POST", `/api/tasks/${task.id}/push`, { message: "Add pub notes" })).body).toEqual({ branch: task.branch });
   expect((await git(remote, ["log", "--format=%s", `main..${task.branch}`])).trim()).toBe("Add pub notes");
-  expect((await git(pub, ["log", "--format=%s", `main..${task.branch}`])).trim()).toStartWith("ATAC turn:");
+  expect((await git(pub, ["log", "--format=%s", `main..${task.branch}`])).trim()).toBe("ATAC: turn 1");
   expect((await events(task.id)).some((e) => e.type === "notice" && e.message === "Pull request #7: https://github.com/octo/pub/pull/7")).toBe(true);
 
   writeFileSync(join(pub, "README.md"), "edited\n");

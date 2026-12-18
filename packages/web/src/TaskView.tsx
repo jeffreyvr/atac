@@ -1,5 +1,5 @@
 import type { ContentBlock, ToolCallContent } from "@agentclientprotocol/sdk/unstable";
-import type { HistoryPage, PromptAttachment, Task, TaskEvent } from "@atac/shared";
+import type { HistoryPage, Preview, PromptAttachment, Task, TaskEvent } from "@atac/shared";
 import {
   AppWindow,
   ArrowLeft,
@@ -9,6 +9,7 @@ import {
   CircleCheck,
   CircleDot,
   FileDiff as FileDiffIcon,
+  FlaskConical,
   FolderTree,
   GitBranch,
   GitMerge,
@@ -56,6 +57,9 @@ import {
   type FeedFile,
   useAttachments,
   Loader,
+  TestRunCard,
+  testRuns,
+  type TestRun,
 } from "./components/index.ts";
 import { PreviewPanel } from "./PreviewPanel.tsx";
 import { TaskMenu } from "./TaskMenu.tsx";
@@ -201,7 +205,8 @@ type FeedItem =
   | { kind: "plan"; key: string; entries: { content: string; status: string }[] }
   | { kind: "permission"; key: string; requestId: string; title: string; options: { optionId: string; name: string; kind: string }[]; resolved: string | null | undefined }
   | ({ kind: "secrets"; key: string } & SecretsRequestItem)
-  | { kind: "notice"; key: string; text: string; tone: "danger" | "info" | "success" | "warning" };
+  | { kind: "notice"; key: string; text: string; tone: "danger" | "info" | "success" | "warning" }
+  | { kind: "tests"; key: string; run: TestRun };
 
 const IMAGE_EXT: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
 const guessType = (name: string) => IMAGE_EXT[name.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream";
@@ -241,6 +246,7 @@ function toFeed(events: TaskEvent[], taskId: string): FeedItem[] {
   const tools = new Map<string, Extract<FeedItem, { kind: "tool" }>>();
   const perms = new Map<string, Extract<FeedItem, { kind: "permission" }>>();
   const secretAsks = new Map<string, Extract<FeedItem, { kind: "secrets" }>>();
+  const runs = new Map<string, Extract<FeedItem, { kind: "tests" }>>();
   for (const e of events) {
     switch (e.type) {
       case "prompt":
@@ -320,6 +326,16 @@ function toFeed(events: TaskEvent[], taskId: string): FeedItem[] {
       case "media":
         items.push({ kind: "files", key: `f${e.seq}`, caption: e.caption, files: uploadedFiles(taskId, e.attachments) });
         break;
+      case "test_run": {
+        const item = runs.get(e.runId);
+        if (item) item.run = { ...item.run, ...e };
+        else {
+          const added = { kind: "tests" as const, key: `t${e.seq}`, run: e };
+          runs.set(e.runId, added);
+          items.push(added);
+        }
+        break;
+      }
     }
   }
   return groupTools(items);
@@ -661,6 +677,8 @@ function Feed({ task, events, before, onOlder, loading, app }: FeedProps) {
         );
       case "secrets":
         return <SecretsRequest key={item.key} taskId={task.id} item={item} />;
+      case "tests":
+        return <TestRunCard key={item.key} run={item.run} />;
       case "notice":
         return (
           <Alert key={item.key} tone={item.tone}>
@@ -825,6 +843,53 @@ function Linkified({ text }: { text: string }) {
   );
 }
 
+/** The latest test run on the Review tab, so a merge happens with the tests' result in view. */
+function ReviewTests({
+  taskId,
+  tests,
+  lastRun,
+  onStarted,
+  onError,
+}: {
+  taskId: string;
+  tests: Preview["tests"];
+  lastRun: TestRun | undefined;
+  onStarted(tests: Preview["tests"]): void;
+  onError(e: unknown): void;
+}) {
+  const [starting, setStarting] = useState(false);
+  const running = starting || tests?.running || lastRun?.status === "running";
+  const run = async () => {
+    setStarting(true);
+    try {
+      onStarted((await api.runTests(taskId)).tests);
+    } catch (e) {
+      onError(e);
+    } finally {
+      setStarting(false);
+    }
+  };
+  return (
+    <div className="space-y-2">
+      {lastRun ? (
+        <TestRunCard run={lastRun} />
+      ) : (
+        <p className="flex items-center gap-2.5 rounded-xl border border-dashed border-border px-4 py-3 text-sm text-subtle">
+          <FlaskConical className="size-4 shrink-0" />
+          <span className="min-w-0 flex-1">No test run in this task yet.</span>
+        </p>
+      )}
+      {tests && (
+        <div className="flex justify-end">
+          <Button variant="outline" size="sm" icon={running ? Loader : FlaskConical} disabled={running} onClick={run}>
+            {running ? "Running the tests" : lastRun ? "Run the tests again" : "Run the tests"}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const delegatedNote = "The agent is writing the commit message, then it publishes. Follow along in the chat.";
 
 const KEEP_OPEN_KEY = "atac.keepOpenAfterMerge";
@@ -845,6 +910,12 @@ function Review({ task, events, reload }: { task: Task; events: TaskEvent[]; rel
     });
 
   const lastStop = events.findLast((e) => e.type === "stop" || e.type === "status")?.seq ?? 0;
+  const lastRun = testRuns(events).at(-1);
+  const [tests, setTests] = useState<Preview["tests"]>(null);
+  useEffect(() => {
+    if (!closed) api.preview(task.id).then((p) => setTests(p.tests), () => setTests(null));
+  }, [task.id, closed, lastStop, lastRun?.status]);
+
   useEffect(() => {
     if (closed) {
       setFiles([]);
@@ -963,6 +1034,15 @@ function Review({ task, events, reload }: { task: Task; events: TaskEvent[]; rel
       )}
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto max-w-4xl space-y-3 px-3 pt-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-6">
+          {!closed && (tests || lastRun) && (
+            <ReviewTests
+              taskId={task.id}
+              tests={tests}
+              lastRun={lastRun}
+              onStarted={setTests}
+              onError={(e) => setError(errorMessage(e))}
+            />
+          )}
           {files === null ? null : files.length === 0 ? (
             closed ? (
               <div className="flex flex-col items-center gap-3 py-16 text-center">
