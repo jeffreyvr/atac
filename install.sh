@@ -10,7 +10,7 @@
 #   ATAC_ACCESS=tailscale|domain|local  how you reach ATAC: your tailnet, a public domain with https, or this machine
 #   ATAC_DOMAIN=atac.example.com        the domain, with ATAC_ACCESS=domain
 #   ATAC_DOCKER=yes|no                  install Docker, which task previews need
-#   ATAC_INSTALL_AGENTS=claude,codex    agent CLIs to install: claude codex gemini copilot opencode grok qwen
+#   ATAC_INSTALL_AGENTS=claude,codex    agent CLIs to install: claude codex antigravity opencode grok
 #   ATAC_USER=atac                      when run as root on Linux, the user ATAC runs as (created if missing)
 #   ATAC_DIR=~/.atac                    where ATAC keeps itself, its runtimes, and its data
 #   ATAC_CHANNEL=stable|main            newest release (default) or every change on main
@@ -237,11 +237,9 @@ fi
 AGENTS=(
   "claude|Claude Code|claude|Anthropic, with your Claude plan or API key"
   "codex|Codex|codex|OpenAI, with your ChatGPT plan or API key"
-  "gemini|Gemini CLI|gemini|Google, with your Google account or API key"
-  "copilot|GitHub Copilot|copilot|GitHub, with your Copilot plan"
+  "antigravity|Antigravity|agy|Google, with your Google account or API key"
   "opencode|OpenCode|opencode|Open source, for any model provider"
   "grok|Grok Build|grok|xAI, with your SuperGrok or X Premium plan"
-  "qwen|Qwen Code|qwen|Alibaba's Qwen"
 )
 agent_field() { local IFS='|'; read -r -a f <<<"$1"; printf '%s' "${f[$2]}"; }
 agent_installed() {

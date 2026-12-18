@@ -6,25 +6,23 @@ ATAC has these agents ready to add:
 
 - Claude Code, with your Claude plan or an Anthropic API key
 - Codex, with your ChatGPT plan or an OpenAI API key
-- Gemini CLI, with your Google account or a Gemini API key
-- GitHub Copilot, with your Copilot plan
+- Antigravity (`agy`), with your Google account or an API key
 - OpenCode, with the model provider of your choice
 - Grok Build, with your SuperGrok or X Premium plan
-- Qwen Code
 
 ## Add an agent
 
 1. Open Settings, Models.
-2. Under Add an agent, choose the agent.
+2. Choose Add next to the agent.
 3. If the agent isn't installed yet, ATAC installs it and opens its sign-in. Follow the steps there.
 
-If you picked agents in the installer, they're already installed and added. Sign in to them in Settings, Models.
+If you picked agents in the installer, they're already installed and added. To sign in to one, open its actions menu and choose Sign in.
 
-You can also pick each agent's default model and reasoning level there. Every task can change them.
+To pick an agent's default model and reasoning level, open its actions menu and choose Edit. Every task can change them.
 
 ## Other agents
 
-ATAC works with any agent that supports ACP, the Agent Client Protocol. To add one that isn't in the list, enter its name and the command that starts it under Add an agent, in Settings, Models.
+ATAC works with any agent that supports ACP, the Agent Client Protocol. To add one that isn't in the list, choose Add a custom command in Settings, Models, then enter its name and the command that starts it.
 
 ## Connect an assistant
 

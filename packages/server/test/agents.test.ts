@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AgentStore, presetInstallLine } from "../src/agents.ts";
@@ -68,11 +68,39 @@ test("says to install Node.js when there is neither npm nor bun", () => {
   expect(r.exitCode).not.toBe(0);
 });
 
-test("signs in to Codex and Gemini without a localhost callback or a browser on the server when the user's browser is elsewhere", () => {
+test("signs in to Codex and Antigravity without a localhost callback or a browser on the server when the user's browser is elsewhere", () => {
   const store = new AgentStore(openDb(join(root, "state.db")), join(root, "probe"));
-  for (const preset of ["codex", "gemini", "copilot"]) store.add({ preset });
+  for (const preset of ["codex", "antigravity", "grok"]) store.add({ preset });
   const login = (id: string, remote: boolean) => store.setupCommand(id, remote).split(" && ").at(-1);
   expect([login("codex", false), login("codex", true)]).toEqual(["codex login", "codex login --device-auth"]);
-  expect([login("gemini", false), login("gemini", true)]).toEqual(["gemini", "NO_BROWSER=true gemini"]);
-  expect(login("copilot", true)).toBe("copilot");
+  expect([login("antigravity", false), login("antigravity", true)]).toEqual(["agy login", "agy login --no-browser"]);
+  expect(login("grok", true)).toBe("grok");
+});
+
+test("installs Antigravity with its install script and puts ~/.local/bin on PATH for the sign-in that follows", () => {
+  const home = join(root, "antigravity");
+  const bin = join(tools, "fake-curl");
+  mkdirSync(home);
+  mkdirSync(bin);
+  writeFileSync(join(bin, "agy-install.sh"), `mkdir -p "$HOME/.local/bin" && printf '#!/bin/sh\\n' >"$HOME/.local/bin/agy" && chmod +x "$HOME/.local/bin/agy"\n`);
+  writeFileSync(join(bin, "curl"), `#!/bin/sh\necho "$2" >"$HOME/curl-url"\ncat "${join(bin, "agy-install.sh")}"\n`, { mode: 0o755 });
+  for (const cmd of ["bash", "cat", "printf"]) symlinkSync(Bun.which(cmd)!, join(bin, cmd));
+  const proc = Bun.spawnSync([Bun.which("bash")!, "-c", `${presetInstallLine("antigravity")} && command -v agy`], {
+    env: { HOME: home, PATH: [bin, join(tools, "coreutils-only")].join(":") },
+  });
+  expect(proc.stderr.toString()).toBe("");
+  expect(readFileSync(join(home, "curl-url"), "utf8").trim()).toBe("https://antigravity.google/cli/install.sh");
+  expect(proc.stdout.toString().trim()).toBe(join(home, ".local/bin/agy"));
+});
+
+test("still lists an agent whose preset ATAC removed, says so when it starts, and removes it", () => {
+  const db = openDb(join(root, "removed-preset.db"));
+  const store = new AgentStore(db, join(root, "probe"));
+  db.run("INSERT INTO agents (id, name, preset, command, defaults, created_at) VALUES ('gemini', 'Gemini CLI', 'gemini', NULL, '{}', 0)");
+  expect(store.list().find((a) => a.id === "gemini")).toMatchObject({ name: "Gemini CLI", preset: "gemini", command: null });
+  expect(store.get("gemini").command).toBeNull();
+  expect(() => store.spec("gemini")).toThrow("ATAC no longer supports Gemini CLI");
+  expect(() => store.setupCommand("gemini", false)).toThrow("Set this agent up from a terminal");
+  store.remove("gemini");
+  expect(store.list().some((a) => a.id === "gemini")).toBe(false);
 });

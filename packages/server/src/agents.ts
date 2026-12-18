@@ -99,27 +99,16 @@ const PRESETS: PresetDef[] = [
     loginLine: "grok",
   },
   {
-    id: "gemini",
-    name: "Gemini CLI",
-    description: "Google's Gemini, with your Google account or API key",
-    bin: "gemini",
-    args: ["--acp"],
-    npx: "@google/gemini-cli@0.73.0",
-    install: "Run `gemini` once on this server to sign in, or set GEMINI_API_KEY.",
-    installLine: npmInstallUnlessPresent("gemini", "@google/gemini-cli@0.73.0"),
-    loginLine: "gemini",
-    remoteLoginLine: "NO_BROWSER=true gemini",
-  },
-  {
-    id: "copilot",
-    name: "GitHub Copilot",
-    description: "GitHub's coding agent, with your Copilot plan",
-    bin: "copilot",
-    args: ["--acp"],
-    npx: "@github/copilot@1.0.125",
-    install: "Run `copilot` once on this server to sign in.",
-    installLine: npmInstallUnlessPresent("copilot", "@github/copilot@1.0.125"),
-    loginLine: "copilot",
+    id: "antigravity",
+    name: "Antigravity",
+    description: "Google's coding agent, with your Google account or API key",
+    bin: "agy",
+    args: ["acp"],
+    install: "Run `agy login` once on this server to sign in.",
+    // Use braces, not a subshell, so the PATH export reaches the `&& agy login` chained after it.
+    installLine: 'command -v agy >/dev/null || { curl -fsSL https://antigravity.google/cli/install.sh | bash && export PATH="$HOME/.local/bin:$PATH"; }',
+    loginLine: "agy login",
+    remoteLoginLine: "agy login --no-browser",
   },
   {
     id: "opencode",
@@ -130,17 +119,6 @@ const PRESETS: PresetDef[] = [
     install: "Install it from opencode.ai, then run `opencode auth login`.",
     installLine: npmInstallUnlessPresent("opencode", "opencode-ai"),
     loginLine: "opencode auth login",
-  },
-  {
-    id: "qwen",
-    name: "Qwen Code",
-    description: "Alibaba's Qwen coding agent",
-    bin: "qwen",
-    args: ["--acp", "--experimental-skills"],
-    npx: "@qwen-code/qwen-code@0.30.0",
-    install: "Run `qwen` once on this server to sign in.",
-    installLine: npmInstallUnlessPresent("qwen", "@qwen-code/qwen-code@0.30.0"),
-    loginLine: "qwen",
   },
 ];
 
@@ -226,7 +204,11 @@ export class AgentStore {
 
   spec(id: string): AgentSpec {
     const agent = this.get(id);
-    if (!agent.command) throw new UserError(`${agent.name} is not installed on this server. ${PRESETS.find((p) => p.id === agent.preset)?.install ?? ""}`.trim());
+    if (!agent.command) {
+      const def = PRESETS.find((p) => p.id === agent.preset);
+      if (agent.preset && !def) throw new UserError(`ATAC no longer supports ${agent.name}. Remove it under Settings, Models.`);
+      throw new UserError(`${agent.name} is not installed on this server. ${def?.install ?? ""}`.trim());
+    }
     return { id, name: agent.name, command: agent.command };
   }
 

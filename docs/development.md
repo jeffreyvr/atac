@@ -24,7 +24,7 @@ Requests from other origins are refused, and every API call needs a passkey sess
 To add agents that aren't presets without the UI, set `ATAC_AGENTS`:
 
 ```sh
-ATAC_AGENTS='[{"id":"gemini","name":"Gemini CLI","command":["gemini","--experimental-acp"]}]' bun run start
+ATAC_AGENTS='[{"id":"antigravity","name":"Antigravity","command":["agy","acp"]}]' bun run start
 ```
 
 ## Develop

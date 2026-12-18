@@ -1,14 +1,13 @@
-import type { AgentInfo, AgentPreset } from "@atac/shared";
-import { ArrowLeft, Bot, Check, Download, LogIn, Pencil, Plus, RefreshCw, SquareTerminal, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import type { AgentConfig, AgentInfo, AgentPreset } from "@atac/shared";
+import { Check, Download, Ellipsis, LogIn, Pencil, Plus, RefreshCw, SquareTerminal, Trash2 } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
 import { api, closeTerminal, type AgentSetup } from "./api.ts";
 import type { AppData } from "./App.tsx";
-import { AgentOptions, Alert, Button, errorMessage, IconButton, Input, Loader } from "./components/index.ts";
-import { navigate } from "./router.ts";
+import { AgentLogo, AgentOptions, Alert, Button, errorMessage, IconButton, Input, Loader, Menu, MenuItem, MenuSeparator } from "./components/index.ts";
 import { TerminalView } from "./TerminalPanel.tsx";
 
 export function ModelsSettings({ app }: { app: AppData }) {
-  const [presets, setPresets] = useState<AgentPreset[]>([]);
+  const [presets, setPresets] = useState<AgentPreset[] | null>(null);
   const [probing, setProbing] = useState<Set<string>>(new Set());
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [setups, setSetups] = useState<Record<string, AgentSetup>>({});
@@ -16,13 +15,15 @@ export function ModelsSettings({ app }: { app: AppData }) {
   const loadPresets = () => api.agentPresets().then(setPresets);
   useEffect(() => void loadPresets(), []);
 
+  const setError = (id: string, message: string) => setErrors(({ [id]: _, ...rest }) => (message ? { ...rest, [id]: message } : rest));
+
   async function startSetup(id: string) {
-    setErrors(({ [id]: _, ...rest }) => rest);
+    setError(id, "");
     try {
       const setup = await api.setupAgent(id);
       setSetups((x) => ({ ...x, [id]: setup }));
     } catch (e) {
-      setErrors((x) => ({ ...x, [id]: errorMessage(e) }));
+      setError(id, errorMessage(e));
     }
   }
 
@@ -37,11 +38,11 @@ export function ModelsSettings({ app }: { app: AppData }) {
 
   async function probe(id: string) {
     setProbing((s) => new Set(s).add(id));
-    setErrors(({ [id]: _, ...rest }) => rest);
+    setError(id, "");
     try {
       await api.probeAgent(id);
     } catch (e) {
-      setErrors((x) => ({ ...x, [id]: errorMessage(e) }));
+      setError(id, errorMessage(e));
     } finally {
       setProbing((s) => {
         const next = new Set(s);
@@ -54,136 +55,202 @@ export function ModelsSettings({ app }: { app: AppData }) {
   async function add(input: { preset?: string; name?: string; command?: string }) {
     const agent = await api.addAgent(input);
     await app.reload();
-    const preset = presets.find((p) => p.id === input.preset);
+    const preset = presets?.find((p) => p.id === input.preset);
     if (preset?.setup && !preset.installed) void startSetup(agent.id);
     else if (agent.command) void probe(agent.id);
   }
 
+  const available = (presets ?? []).filter((p) => !app.agents.some((a) => a.preset === p.id));
   return (
-    <div className="space-y-8">
-      <section className="space-y-3">
-        {app.agents.map((a) => (
-          <AgentCard
-            key={a.id}
-            agent={a}
-            preset={presets.find((p) => p.id === a.preset)}
-            probing={probing.has(a.id)}
-            error={errors[a.id]}
-            onProbe={() => probe(a.id)}
-            setup={setups[a.id]}
-            onSetup={() => startSetup(a.id)}
-            onSetupDone={() => finishSetup(a.id)}
-          />
+    <div className="space-y-4">
+      <ul className="divide-y divide-border rounded-xl border border-border">
+        {app.agents.map((a) => {
+          const preset = presets?.find((p) => p.id === a.preset);
+          return (
+            <AgentRow
+              key={a.id}
+              agent={a}
+              preset={preset}
+              unsupported={!!a.preset && !!presets && !preset && !a.customCommand}
+              probing={probing.has(a.id)}
+              error={errors[a.id]}
+              onError={(message) => setError(a.id, message)}
+              onProbe={() => probe(a.id)}
+              onAddAnother={() => add({ preset: a.preset! })}
+              setup={setups[a.id]}
+              onSetup={() => startSetup(a.id)}
+              onSetupDone={() => finishSetup(a.id)}
+            />
+          );
+        })}
+        {available.map((p) => (
+          <PresetRow key={p.id} preset={p} onAdd={() => add({ preset: p.id })} />
         ))}
-      </section>
-
-      <section className="space-y-3">
-        <h2 className="px-1 text-xs font-medium text-subtle">Add an agent</h2>
-        <div className="grid gap-2 sm:grid-cols-2">
-          {presets.map((p) => (
-            <PresetCard key={p.id} preset={p} added={app.agents.some((a) => a.preset === p.id)} onAdd={() => add({ preset: p.id })} />
-          ))}
-        </div>
-        <CustomAgent onAdd={(name, command) => add({ name, command })} />
-      </section>
+      </ul>
+      <CustomAgent onAdd={(name, command) => add({ name, command })} />
     </div>
   );
 }
 
-function AgentCard({
+function Row({ logo, title, detail, mono, children }: { logo: ReactNode; title: string; detail: string; mono?: boolean; children: ReactNode }) {
+  return (
+    <div className="flex items-center gap-3 py-2.5 pr-2 pl-3">
+      {logo}
+      <div className="min-w-0 flex-1">
+        <div className="truncate text-sm font-medium">{title}</div>
+        <div className={`truncate text-xs text-muted ${mono ? "font-mono" : ""}`}>{detail}</div>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function Status({ children, busy }: { children: ReactNode; busy?: boolean }) {
+  return (
+    <span role="status" className="inline-flex shrink-0 items-center gap-1.5 px-1 text-xs font-medium whitespace-nowrap text-muted">
+      {busy && <Loader className="size-3.5" />}
+      {children}
+    </span>
+  );
+}
+
+function AgentRow({
   agent,
   preset,
+  unsupported,
   probing,
   error,
+  onError,
   onProbe,
+  onAddAnother,
   setup,
   onSetup,
   onSetupDone,
 }: {
   agent: AgentInfo;
   preset?: AgentPreset;
+  unsupported: boolean;
   probing: boolean;
   error?: string;
+  onError(message: string): void;
   onProbe(): void;
+  onAddAnother(): Promise<void>;
   setup?: AgentSetup;
   onSetup(): void;
   onSetupDone(): void;
 }) {
   const [editing, setEditing] = useState(false);
-  const [actionError, setActionError] = useState("");
 
   async function act(fn: () => Promise<unknown>) {
-    setActionError("");
+    onError("");
     try {
       await fn();
     } catch (e) {
-      setActionError(errorMessage(e));
+      onError(errorMessage(e));
     }
   }
 
-  const viaNpx = agent.command?.[0] === "npx";
-  const needsSetup = !agent.customCommand && (!agent.command || viaNpx);
+  const needsSetup = !unsupported && !agent.customCommand && (!agent.command || agent.command[0] === "npx");
+  const detail = unsupported
+    ? "ATAC no longer supports this agent. Remove it, then add another."
+    : agent.customCommand
+      ? agent.command!.join(" ")
+      : (preset?.description ?? "");
+
+  let status: ReactNode;
+  if (setup) status = <Status busy>Setting up</Status>;
+  else if (unsupported) status = <Status>Unsupported</Status>;
+  else if (needsSetup && preset?.setup)
+    status = (
+      <Button size="sm" variant="primary" icon={Download} onClick={onSetup}>
+        Set up
+      </Button>
+    );
+  else if (needsSetup) status = <Status>Not installed</Status>;
+  else if (probing) status = <Status busy>Starting</Status>;
+  else status = <Status>Ready</Status>;
+
   return (
-    <div className="space-y-4 rounded-xl border border-border bg-elevated p-4">
-      <div className="flex items-start gap-3">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-hover text-muted">
-          <Bot className="size-[18px]" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="text-sm font-medium">{agent.name}</div>
-          <div className="truncate font-mono text-xs text-subtle">{agent.command?.join(" ") ?? "Not installed"}</div>
-        </div>
-        {preset?.setup && !setup && !needsSetup && <IconButton icon={LogIn} label="Sign in again" size="sm" onClick={onSetup} />}
-        <IconButton icon={Pencil} label="Edit" size="sm" onClick={() => setEditing((e) => !e)} />
-        <IconButton icon={Trash2} label="Remove" size="sm" variant="danger" onClick={() => act(() => api.removeAgent(agent.id))} />
-      </div>
-
-      {editing && <EditAgent agent={agent} onDone={() => setEditing(false)} />}
-      {setup ? (
-        <SetupTerminal agent={agent} setup={setup} onDone={onSetupDone} />
-      ) : (
-        needsSetup &&
-        preset && (
-          <div className="flex flex-wrap items-center gap-3 rounded-xl bg-hover px-3 py-2.5">
-            <p className="min-w-0 flex-1 text-sm text-muted">
-              {!agent.command ? `${agent.name} is not installed on this server.` : `${agent.name} is not installed, so ATAC runs it with npx.`}{" "}
-              {preset.setup ? "Set it up to install it and sign in." : preset.install}
-            </p>
-            {preset.setup && (
-              <Button size="sm" variant="primary" icon={Download} onClick={onSetup}>
-                Set up
-              </Button>
-            )}
-          </div>
-        )
-      )}
-
-      {agent.command && (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-subtle">Defaults for new tasks</span>
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={probing ? Loader : RefreshCw}
-              disabled={probing}
-              onClick={onProbe}
-              
-            >
-              {probing ? "Starting agent" : agent.options ? "Refresh options" : "Detect options"}
-            </Button>
-          </div>
-          {agent.options?.length ? (
-            <div className="flex flex-wrap gap-1 rounded-xl border border-border p-1">
-              <AgentOptions options={agent.options} value={agent.defaults} onChange={(defaults) => act(() => api.updateAgent(agent.id, { defaults }))} />
-            </div>
-          ) : (
-            <p className="text-sm text-muted">{agent.options ? "This agent has no options to set." : "Start the agent once to see its models and reasoning levels."}</p>
+    <li>
+      <Row logo={<AgentLogo preset={agent.preset} />} title={agent.name} detail={detail} mono={agent.customCommand}>
+        {status}
+        <Menu trigger={({ toggle }) => <IconButton icon={Ellipsis} label={`${agent.name} actions`} size="sm" onClick={toggle} />}>
+          {(close) => (
+            <>
+              {!unsupported && (
+                <MenuItem icon={<Pencil className="size-4" />} onClick={() => (close(), setEditing((e) => !e))}>
+                  {editing ? "Close editor" : "Edit"}
+                </MenuItem>
+              )}
+              {preset?.setup && !needsSetup && !setup && (
+                <MenuItem icon={<LogIn className="size-4" />} onClick={() => (close(), onSetup())}>
+                  Sign in
+                </MenuItem>
+              )}
+              {preset && (
+                <MenuItem icon={<Plus className="size-4" />} onClick={() => (close(), void act(onAddAnother))}>
+                  Add another
+                </MenuItem>
+              )}
+              {!unsupported && <MenuSeparator />}
+              <MenuItem icon={<Trash2 className="size-4" />} danger onClick={() => (close(), void act(() => api.removeAgent(agent.id)))}>
+                Remove
+              </MenuItem>
+            </>
           )}
+        </Menu>
+      </Row>
+      {(setup || editing || error) && (
+        <div className="space-y-3 px-3 pb-3">
+          {setup && <SetupTerminal agent={agent} setup={setup} onDone={onSetupDone} />}
+          {editing && (
+            <EditAgent
+              agent={agent}
+              probing={probing}
+              onProbe={onProbe}
+              onDefaults={(defaults) => act(() => api.updateAgent(agent.id, { defaults }))}
+              onDone={() => setEditing(false)}
+            />
+          )}
+          <Alert>{error}</Alert>
         </div>
       )}
-      <Alert>{error || actionError}</Alert>
-    </div>
+    </li>
+  );
+}
+
+function PresetRow({ preset, onAdd }: { preset: AgentPreset; onAdd(): Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  return (
+    <li>
+      <Row logo={<AgentLogo preset={preset.id} />} title={preset.name} detail={preset.description}>
+        <Button
+          size="sm"
+          variant="outline"
+          icon={busy ? Loader : Plus}
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            setError("");
+            try {
+              await onAdd();
+            } catch (e) {
+              setError(errorMessage(e));
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          Add
+        </Button>
+      </Row>
+      {error && (
+        <div className="px-3 pb-3">
+          <Alert>{error}</Alert>
+        </div>
+      )}
+    </li>
   );
 }
 
@@ -203,79 +270,73 @@ function SetupTerminal({ agent, setup, onDone }: { agent: AgentInfo; setup: Agen
   );
 }
 
-function EditAgent({ agent, onDone }: { agent: AgentInfo; onDone(): void }) {
+function EditAgent({
+  agent,
+  probing,
+  onProbe,
+  onDefaults,
+  onDone,
+}: {
+  agent: AgentInfo;
+  probing: boolean;
+  onProbe(): void;
+  onDefaults(defaults: AgentConfig): void;
+  onDone(): void;
+}) {
   const [name, setName] = useState(agent.name);
   const [command, setCommand] = useState(agent.customCommand ? agent.command!.join(" ") : "");
   const [error, setError] = useState("");
   return (
-    <form
-      className="space-y-2"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        setError("");
-        try {
-          await api.updateAgent(agent.id, { name, command });
-          onDone();
-        } catch (err) {
-          setError(errorMessage(err));
-        }
-      }}
-    >
-      <Input value={name} onChange={(e) => setName(e.target.value)} aria-label="Name" placeholder="Name" />
-      <Input
-        value={command}
-        onChange={(e) => setCommand(e.target.value)}
-        aria-label="Command"
-        placeholder={agent.preset ? "Leave empty to use the preset's command" : "grok agent stdio"}
-        className="font-mono"
-      />
-      <div className="flex justify-end gap-2">
-        <Button type="button" size="sm" variant="ghost" onClick={onDone}>
-          Cancel
-        </Button>
-        <Button size="sm" variant="primary" icon={Check}>
-          Save
-        </Button>
-      </div>
-      <Alert>{error}</Alert>
-    </form>
-  );
-}
-
-function PresetCard({ preset, added, onAdd }: { preset: AgentPreset; added: boolean; onAdd(): Promise<void> }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const availability = preset.installed ? "Installed" : preset.command ? "Runs with npx" : "Not installed";
-  return (
-    <div className="flex flex-col gap-3 rounded-xl border border-border p-4">
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2">
-          <span className="text-sm font-medium">{preset.name}</span>
-          <span className={`text-xs ${preset.installed ? "text-muted" : "text-subtle"}`}>{availability}</span>
+    <div className="space-y-4 rounded-xl border border-border bg-elevated p-3">
+      {agent.command && (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-subtle">Defaults for new tasks</span>
+            <Button size="sm" variant="ghost" icon={probing ? Loader : RefreshCw} disabled={probing} onClick={onProbe}>
+              {probing ? "Starting agent" : agent.options ? "Refresh options" : "Detect options"}
+            </Button>
+          </div>
+          {agent.options?.length ? (
+            <div className="flex flex-wrap gap-1 rounded-xl border border-border p-1">
+              <AgentOptions options={agent.options} value={agent.defaults} onChange={onDefaults} />
+            </div>
+          ) : (
+            <p className="text-sm text-muted">{agent.options ? "This agent has no options to set." : "Start the agent once to see its models and reasoning levels."}</p>
+          )}
         </div>
-        <p className="mt-0.5 text-xs text-muted">{preset.description}</p>
-      </div>
-      <Button
-        size="sm"
-        variant={added ? "ghost" : "outline"}
-        icon={preset.installed || !preset.command ? Plus : Download}
-        disabled={busy}
-        className="self-start"
-        onClick={async () => {
-          setBusy(true);
+      )}
+      <form
+        className="space-y-2"
+        onSubmit={async (e) => {
+          e.preventDefault();
           setError("");
           try {
-            await onAdd();
-          } catch (e) {
-            setError(errorMessage(e));
-          } finally {
-            setBusy(false);
+            await api.updateAgent(agent.id, { name, command });
+            onDone();
+          } catch (err) {
+            setError(errorMessage(err));
           }
         }}
       >
-        {added ? "Add another" : "Add"}
-      </Button>
-      <Alert>{error}</Alert>
+        <div className="text-xs font-medium text-subtle">Name and command</div>
+        <Input value={name} onChange={(e) => setName(e.target.value)} aria-label="Name" placeholder="Name" />
+        <Input
+          value={command}
+          onChange={(e) => setCommand(e.target.value)}
+          aria-label="Command"
+          placeholder={agent.preset ? (agent.command?.join(" ") ?? "Leave empty to use the preset's command") : "grok agent stdio"}
+          className="font-mono"
+        />
+        <div className="flex justify-end gap-2">
+          <Button type="button" size="sm" variant="ghost" onClick={onDone}>
+            Cancel
+          </Button>
+          <Button size="sm" variant="primary" icon={Check}>
+            Save
+          </Button>
+        </div>
+        <Alert>{error}</Alert>
+      </form>
     </div>
   );
 }

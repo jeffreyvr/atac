@@ -41,8 +41,8 @@ Usage:
   atac [serve]   Start the server (default)
   atac pair      Print a one-time code that lets a new device add its passkey
   atac install-agents <id...>
-                 Install agents' CLIs and add them to ATAC: claude, codex, grok, gemini, copilot,
-                 opencode, qwen. Sign in to them afterwards from Settings, Models
+                 Install agents' CLIs and add them to ATAC: claude, codex, grok, antigravity,
+                 opencode. Sign in to them afterwards from Settings, Models
   atac update    Update to the newest version (installed with install.sh)
   atac --version Print the version
 

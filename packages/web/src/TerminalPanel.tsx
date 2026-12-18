@@ -245,7 +245,7 @@ export function TerminalView({
       ws.send(encoder.encode((t.modes.bracketedPasteMode ? `\x1b[200~${text}\x1b[201~` : text) + after));
       return true;
     };
-    // xterm sends a plain Enter for Shift+Enter, so agent CLIs (Claude Code, Codex, Grok, Gemini)
+    // xterm sends a plain Enter for Shift+Enter, so agent CLIs (Claude Code, Codex, Grok, Antigravity)
     // would submit. ESC+Enter is what Claude's /terminal-setup binds, and they all read it as a new line.
     t.attachCustomKeyEventHandler((e) => {
       if (e.key.toLowerCase() === "c" && (isMac ? e.metaKey : e.ctrlKey) && !e.altKey && !e.shiftKey && t.hasSelection()) {
