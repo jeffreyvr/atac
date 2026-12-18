@@ -53,6 +53,7 @@ ATAC comes with templates in [`packages/server/templates/previews`](../packages/
   | `ATAC_TEST` | `1` | Every service of a throwaway test copy |
   | Your secrets | Their values | Every service, `${NAME}` in the Compose file, and build args |
 
+- **ATAC limits each container's memory.** A service without `mem_limit` or `deploy.resources.limits.memory` gets a quarter of the server's memory, at least 512 MiB and at most 2 GiB. On a small server, an app that runs out of memory is then stopped inside its container, and the server keeps running. To set a different limit for every preview, set `ATAC_PREVIEW_MEMORY` in ATAC's environment, such as `1.5g`, or `off` for no limit. To set it for one service, set `mem_limit` in the Compose file.
 - **The proxy forwards how the browser connected.** The app gets `X-Forwarded-Proto`, `X-Forwarded-Host`, and `X-Forwarded-Port`. Behind a TLS proxy on the same machine, such as Caddy, these say `https` and the public host. Tell the framework to trust the proxy, or set its base URL from `ATAC_PREVIEW_URL`. Otherwise the app builds `http://` links on an `https` page, and the browser blocks them as mixed content.
 
 ### Conventions
@@ -125,6 +126,8 @@ To run the tests, choose Run the tests on the task's Review tab, or the flask on
 Open a task and go to its Preview tab, then start the preview. Previews are private: only browsers signed in to ATAC can open them.
 
 On a server, previews work best with their own domain, such as `*.preview.example.com` pointing at ATAC. Each preview then gets an address like `https://<task>.preview.example.com`.
+
+ATAC stops a preview after 30 minutes without visits, so forgotten previews don't use the server's memory. A page with an open WebSocket counts as a visit, such as a dev server's live reload, and so does a running agent. A stopped preview keeps its data. Start it again from the Preview tab. To change the timeout, set `ATAC_PREVIEW_IDLE_MINUTES` in ATAC's environment, or set it to `0` to never stop previews.
 
 Merging or discarding a task deletes its preview, including its data.
 

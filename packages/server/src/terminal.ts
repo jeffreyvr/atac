@@ -1,6 +1,7 @@
 import type { TerminalInfo, TerminalServerMessage } from "@atac/shared";
 import type { Subprocess } from "bun";
 import { randomBytes } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
 import { agentBinDirs } from "./agents.ts";
 import { UserError } from "./errors.ts";
 
@@ -24,6 +25,8 @@ type Term = {
   /** Typed into the first shell, like a person running it. */
   command: string | null;
   clients: Set<TerminalClient>;
+  unwatchedMs: number | null;
+  unwatched?: Timer;
 };
 
 const clamp = (n: number, max: number) => Math.min(max, Math.max(1, Math.floor(Number(n) || 0))) || 1;
@@ -40,7 +43,7 @@ export class TerminalManager {
     return [...(this.tasks.get(taskId)?.values() ?? [])].map(info);
   }
 
-  create(taskId: string, first = false, opts: { name?: string; command?: string } = {}): TerminalInfo {
+  create(taskId: string, first = false, opts: { name?: string; command?: string; unwatchedMs?: number } = {}): TerminalInfo {
     if (!this.worktreeOf(taskId)) throw new UserError("This task is closed, so its terminal is gone");
     let terms = this.tasks.get(taskId);
     if (!terms) this.tasks.set(taskId, (terms = new Map()));
@@ -57,8 +60,10 @@ export class TerminalManager {
       shell: null,
       command: opts.command ?? null,
       clients: new Set(),
+      unwatchedMs: opts.unwatchedMs ?? null,
     };
     terms.set(term.id, term);
+    this.watch(taskId, term);
     return info(term);
   }
 
@@ -72,12 +77,23 @@ export class TerminalManager {
     else term.shell.terminal.resize(clamp(cols, 1000), clamp(rows, 500));
     const shell = term.shell;
     term.clients.add(client);
+    this.watch(taskId, term);
     control(client, { type: "attached", fresh, replay: shell.chunks.length > 0 });
     if (shell.chunks.length) client.send(concat(shell.chunks, shell.bytes));
   }
 
   detach(taskId: string, termId: string, client: TerminalClient) {
-    this.tasks.get(taskId)?.get(termId)?.clients.delete(client);
+    const term = this.tasks.get(taskId)?.get(termId);
+    if (!term) return;
+    term.clients.delete(client);
+    this.watch(taskId, term);
+  }
+
+  private watch(taskId: string, term: Term) {
+    clearTimeout(term.unwatched);
+    if (term.unwatchedMs === null || term.clients.size) return;
+    term.unwatched = setTimeout(() => this.close(taskId, term.id), term.unwatchedMs);
+    term.unwatched.unref?.();
   }
 
   input(taskId: string, termId: string, data: string | Uint8Array) {
@@ -154,7 +170,10 @@ export class TerminalManager {
 
 const info = (t: Term): TerminalInfo => ({ id: t.id, name: t.name, title: t.title });
 
+const GRACE_MS = 2000;
+
 function end(term: Term, reason: "closed" | "removed" | "shutdown") {
+  clearTimeout(term.unwatched);
   for (const c of term.clients) control(c, { type: "exit", reason, code: null });
   term.clients.clear();
   const shell = term.shell;
@@ -164,7 +183,7 @@ function end(term: Term, reason: "closed" | "removed" | "shutdown") {
   hangUp(shell.proc, "SIGHUP");
   // Closing the PTY first would let bash read EOF and exit without passing the hangup to its jobs.
   void shell.proc.exited.then(() => shell.terminal.close());
-  setTimeout(() => shell.proc.exitCode === null && hangUp(shell.proc, "SIGKILL"), 2000).unref();
+  endSession(shell.proc.pid, GRACE_MS);
 }
 
 function hangUp(proc: Subprocess, signal: NodeJS.Signals) {
@@ -173,6 +192,41 @@ function hangUp(proc: Subprocess, signal: NodeJS.Signals) {
   } catch {
     proc.kill(signal);
   }
+}
+
+/**
+ * The shell started a session, so everything it ran shares its session ID, even jobs in their own process groups and
+ * processes left behind after the shell exits.
+ */
+export function endSession(sid: number, graceMs: number) {
+  const signal = (sig: NodeJS.Signals) => {
+    for (const pid of sessionMembers(sid))
+      try {
+        process.kill(pid, sig);
+      } catch {}
+  };
+  setTimeout(() => {
+    signal("SIGTERM");
+    setTimeout(() => signal("SIGKILL"), graceMs).unref();
+  }, graceMs).unref();
+}
+
+export function sessionMembers(sid: number): number[] {
+  if (process.platform !== "linux") {
+    const out = Bun.spawnSync(["pgrep", "-s", String(sid)], { stdout: "pipe", stderr: "ignore" }).stdout.toString();
+    return out.split("\n").map(Number).filter((pid) => pid > 0 && pid !== process.pid);
+  }
+  const pids: number[] = [];
+  for (const name of readdirSync("/proc")) {
+    if (!/^\d+$/.test(name)) continue;
+    try {
+      // The command name in parentheses may hold spaces, so fields count from after its closing parenthesis.
+      const stat = readFileSync(`/proc/${name}/stat`, "utf8");
+      const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+      if (Number(fields[3]) === sid) pids.push(Number(name));
+    } catch {}
+  }
+  return pids;
 }
 
 function concat(chunks: Uint8Array[], bytes: number) {

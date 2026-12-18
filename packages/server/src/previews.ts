@@ -1,6 +1,7 @@
 import type { Preview, PreviewSharing, TaskEventData } from "@atac/shared";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { totalmem } from "node:os";
 import { join } from "node:path";
 import { SESSION_COOKIE } from "./auth.ts";
 import { type Job, JobList, streamed } from "./preview-jobs.ts";
@@ -27,6 +28,7 @@ export type PreviewConfig = {
   setup: string | null;
   health: string;
   services: string[];
+  servicesWithOwnMemoryLimit: string[];
   shareEnvironment: Record<string, string>;
   routes: PreviewRoute[];
   test: TestConfig | null;
@@ -84,6 +86,10 @@ export function readPreviewConfig(dir: string): PreviewConfig | null {
         environment: environment(t.environment, rel, "x-atac.test.environment"),
       };
     }
+    const servicesWithOwnMemoryLimit = services.filter((name) => {
+      const service = doc.services[name];
+      return service?.mem_limit != null || service?.deploy?.resources?.limits?.memory != null;
+    });
     return {
       file,
       service: p.service,
@@ -91,6 +97,7 @@ export function readPreviewConfig(dir: string): PreviewConfig | null {
       setup,
       health: String(p.health ?? "/"),
       services,
+      servicesWithOwnMemoryLimit,
       shareEnvironment: environment(p.share?.environment, rel, "x-atac.preview.share.environment"),
       routes: routes(p.routes, rel, services),
       test,
@@ -99,11 +106,38 @@ export function readPreviewConfig(dir: string): PreviewConfig | null {
   return null;
 }
 
+const MIB = 1024 * 1024;
+const MEMORY_VALUE = /^\d+(\.\d+)?[bkmg]?$/i;
+
+export function previewMemoryLimit(setting: string | undefined, totalBytes: number): string | null {
+  const value = setting?.trim().toLowerCase();
+  if (value === "off" || value === "none" || value === "0") return null;
+  if (value && MEMORY_VALUE.test(value)) return value;
+  if (value) console.warn(`Ignoring ATAC_PREVIEW_MEMORY=${setting}: use a size such as 1g or 512m, or off`);
+  return `${Math.round(Math.min(2048, Math.max(512, totalBytes / MIB / 4)))}m`;
+}
+
+export function previewIdleMs(setting: string | undefined): number | null {
+  const minutes = setting?.trim() ? Number(setting) : 30;
+  if (!Number.isFinite(minutes) || minutes < 0) return 30 * 60_000;
+  return minutes === 0 ? null : minutes * 60_000;
+}
+
+export function isIdle(s: { status: string; proxiedSockets: number; lastActive: number }, agentRunning: boolean, now: number, idleMs: number | null): boolean {
+  return idleMs !== null && s.status === "running" && !agentRunning && s.proxiedSockets === 0 && now - s.lastActive >= idleMs;
+}
+
 /**
  * The override ATAC adds to the project's Compose file. Only secret names go in it; Compose reads each value from its own
  * environment. `publish` lists the container ports to publish on loopback for each service; every other port is dropped.
  */
-export function overrideYaml(services: string[], publish: Map<string, number[]>, environment: Record<string, string>, secretNames: string[]): string {
+export function overrideYaml(
+  services: string[],
+  publish: Map<string, number[]>,
+  environment: Record<string, string>,
+  secretNames: string[],
+  memory: { limit: string | null; servicesWithOwnMemoryLimit: string[] } = { limit: null, servicesWithOwnMemoryLimit: [] },
+): string {
   const envLines = [
     ...secretNames.map((k) => `      ${k}: ${JSON.stringify(`\${${k}}`)}`),
     ...Object.entries(environment).map(([k, v]) => `      ${JSON.stringify(k)}: ${JSON.stringify(v)}`),
@@ -114,6 +148,7 @@ export function overrideYaml(services: string[], publish: Map<string, number[]>,
     const ports = publish.get(name) ?? [];
     if (ports.length) lines.push("    ports: !override", ...ports.map((port) => `      - ${JSON.stringify(`127.0.0.1::${port}`)}`));
     else lines.push("    ports: !reset []");
+    if (memory.limit && !memory.servicesWithOwnMemoryLimit.includes(name)) lines.push(`    mem_limit: ${JSON.stringify(memory.limit)}`);
     if (envLines.length) lines.push("    environment:", ...envLines);
   }
   return lines.join("\n") + "\n";
@@ -131,6 +166,8 @@ type State = {
   log: string;
   booting?: Promise<void>;
   bootedWithShareEnvironment?: boolean;
+  lastActive: number;
+  proxiedSockets: number;
 };
 
 type Saved = Pick<State, "status" | "url" | "hostPort" | "proxyPort" | "routes" | "setupDone">;
@@ -162,7 +199,7 @@ export function redact(text: string, secrets: Record<string, string>): string {
 }
 
 /** A browser's WebSocket into a preview, joined to the socket the proxy opened to the app. */
-export type PreviewWsData = { kind: "preview"; upstream: WebSocket; early: (string | ArrayBuffer)[]; closed: boolean };
+export type PreviewWsData = { kind: "preview"; upstream: WebSocket; early: (string | ArrayBuffer)[]; closed: boolean; release?: () => void };
 
 /** What `proxy` needs from the server that received the request, to hand a WebSocket request over. */
 type Upgrader = {
@@ -247,6 +284,8 @@ export const previewSocket = {
     if (ws.data.upstream.readyState === WebSocket.OPEN) ws.data.upstream.send(message);
   },
   close(ws: ServerWebSocket<PreviewWsData>, code: number, reason: string) {
+    ws.data.release?.();
+    ws.data.release = undefined;
     ws.data.upstream.close(sendableCode(code), reason);
   },
 } satisfies WebSocketHandler<PreviewWsData>;
@@ -298,6 +337,9 @@ export class PreviewManager {
   private docker: Promise<string | null> | null = null;
   private hostPattern: RegExp;
   private domain: string | undefined;
+  private memory = previewMemoryLimit(process.env.ATAC_PREVIEW_MEMORY, totalmem());
+  private idleMs = previewIdleMs(process.env.ATAC_PREVIEW_IDLE_MINUTES);
+  private sweeper: Timer;
 
   setDomain(domain: string) {
     this.domain = domain;
@@ -313,6 +355,7 @@ export class PreviewManager {
       worktreeOf(taskId: string): string | null;
       secretsOf(taskId: string): Promise<Record<string, string>>;
       shares: PreviewShares;
+      agentRunning?(taskId: string): boolean;
       onTestRun?(taskId: string, run: Omit<Extract<TaskEventData, { type: "test_run" }>, "type">): void;
     },
   ) {
@@ -320,11 +363,32 @@ export class PreviewManager {
     this.hostPattern = hostPattern(this.domain);
     mkdirSync(join(dataDir, "previews"), { recursive: true });
     for (const id of readdirSync(join(dataDir, "previews"))) void this.reattach(id);
+    this.sweeper = setInterval(() => this.stopIdle(), 60_000);
+    this.sweeper.unref();
+  }
+
+  private memoryOf(config: PreviewConfig) {
+    return { limit: this.memory, servicesWithOwnMemoryLimit: config.servicesWithOwnMemoryLimit };
+  }
+
+  private touch(taskId: string) {
+    const s = this.states.get(taskId);
+    if (s) s.lastActive = Date.now();
+  }
+
+  private stopIdle() {
+    const now = Date.now();
+    for (const [taskId, s] of this.states) {
+      if (!isIdle(s, !!this.opts.agentRunning?.(taskId), now, this.idleMs)) continue;
+      this.appendLog(s, `\nStopped after ${Math.round(this.idleMs! / 60_000)} minutes without visits. Start it again from the Preview tab.\n`);
+      void this.stop(taskId).catch(() => {});
+    }
   }
 
   internalTarget(taskId: string): { local: string; container: { network: string; url: string } | null } | null {
     const s = this.states.get(taskId);
     if (s?.status !== "running" || !s.hostPort) return null;
+    s.lastActive = Date.now();
     const worktree = this.opts.worktreeOf(taskId);
     let config: PreviewConfig | null = null;
     try {
@@ -373,7 +437,7 @@ export class PreviewManager {
   private async reattach(taskId: string) {
     try {
       const saved = JSON.parse(readFileSync(join(this.dir(taskId), "state.json"), "utf8")) as Saved;
-      const s: State = { ...saved, status: "stopped", error: null, log: "" };
+      const s: State = { ...saved, status: "stopped", error: null, log: "", lastActive: Date.now(), proxiedSockets: 0 };
       this.states.set(taskId, s);
       if (saved.status !== "running") return;
       const ps = await run(["docker", "compose", "-p", project(taskId), "ps", "--status", "running", "-q"]);
@@ -419,8 +483,9 @@ export class PreviewManager {
     const config = readPreviewConfig(worktree);
     if (!config) throw new PreviewError("No Compose file in this task has an x-atac.preview block");
 
-    const s: State = this.states.get(taskId) ?? { status: "stopped", url: null, error: null, hostPort: null, proxyPort: null, setupDone: false, log: "" };
+    const s: State = this.states.get(taskId) ?? { status: "stopped", url: null, error: null, hostPort: null, proxyPort: null, setupDone: false, log: "", lastActive: 0, proxiedSockets: 0 };
     this.states.set(taskId, s);
+    s.lastActive = Date.now();
     if (s.status === "starting" || s.status === "running") return this.get(taskId);
 
     s.url = this.urlFor(taskId, origin, s);
@@ -500,7 +565,7 @@ export class PreviewManager {
     for (const r of config.routes) publish.set(r.service, [...new Set([...(publish.get(r.service) ?? []), r.port])]);
     const env = { ...(s.bootedWithShareEnvironment ? config.shareEnvironment : {}), ...(s.url && { ATAC_PREVIEW_URL: s.url }) };
     mkdirSync(this.dir(taskId), { recursive: true });
-    writeFileSync(join(this.dir(taskId), "override.yaml"), overrideYaml(config.services, publish, env, Object.keys(secrets)));
+    writeFileSync(join(this.dir(taskId), "override.yaml"), overrideYaml(config.services, publish, env, Object.keys(secrets), this.memoryOf(config)));
 
     await this.compose(taskId, worktree, config, ["up", "-d", "--build", "--remove-orphans"], s, secrets);
     const port = (await this.compose(taskId, worktree, config, ["port", config.service, String(config.port)], s, secrets)).trim().split(":").pop();
@@ -619,7 +684,7 @@ export class PreviewManager {
     else {
       mkdirSync(this.dir(taskId), { recursive: true });
       const vars = { ...test.environment, ...(s?.url && { ATAC_PREVIEW_URL: s.url }), ATAC_TEST: "1" };
-      writeFileSync(join(this.dir(taskId), "test-override.yaml"), overrideYaml(config.services, new Map(), vars, Object.keys(secrets)));
+      writeFileSync(join(this.dir(taskId), "test-override.yaml"), overrideYaml(config.services, new Map(), vars, Object.keys(secrets), this.memoryOf(config)));
       steps = async (append, track) => {
         const step = async (cmd: string[]) => {
           append(`$ docker compose ${cmd.slice(base.length).join(" ")}\n`);
@@ -719,6 +784,7 @@ export class PreviewManager {
   signedIn(taskId: string): { url: string; cookie: { name: string; value: string } } | null {
     const s = this.states.get(taskId);
     if (s?.status !== "running" || !s.url) return null;
+    s.lastActive = Date.now();
     let token = this.tokens.get(taskId);
     if (!token) this.tokens.set(taskId, (token = randomToken()));
     return { url: s.url, cookie: { name: `atac_preview_${taskId}`, value: token } };
@@ -799,6 +865,7 @@ export class PreviewManager {
     if (s?.status === "starting") return page(503, "The preview is starting", "Reload in a few seconds.");
     if (s?.status !== "running" || !s.hostPort)
       return page(503, "This preview isn't running", owner ? "Start it from the task's Preview tab in ATAC." : "Ask the person who shared it to start it again.");
+    s.lastActive = Date.now();
 
     const route = s.routes?.find((r) => url.pathname === r.prefix || url.pathname.startsWith(`${r.prefix}/`));
     const upstreamPort = route?.hostPort ?? s.hostPort;
@@ -818,7 +885,13 @@ export class PreviewManager {
       const data = await connectUpstream(`ws://127.0.0.1:${upstreamPort}${upstreamPath}${url.search}`, headers, protocols);
       if (!data) return page(502, "The app isn't answering", "Check the preview logs in ATAC.");
       const chosen = data.upstream.protocol;
+      s.proxiedSockets++;
+      data.release = () => {
+        s.proxiedSockets--;
+        s.lastActive = Date.now();
+      };
       if (server.upgrade(req, { data, headers: chosen ? { "sec-websocket-protocol": chosen } : undefined })) return undefined as unknown as Response;
+      data.release();
       data.upstream.close();
       return page(400, "Upgrade failed", "The browser's WebSocket request was not valid.");
     }
@@ -844,6 +917,7 @@ export class PreviewManager {
   }
 
   shutdown() {
+    clearInterval(this.sweeper);
     for (const server of this.listeners.values()) server.stop(true);
   }
 }

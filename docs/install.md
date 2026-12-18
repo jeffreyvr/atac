@@ -22,6 +22,15 @@ The installer asks a few questions, then shows you the plan. It changes nothing 
 
 If you run the installer as root, it also offers to create a user called `atac` and run ATAC as that user. Say yes: agents run code on the machine, and some agents don't work as root.
 
+## Small servers
+
+Agents and previews can use a lot of memory. A Linux server that runs out of memory and has no swap can freeze until it's rebooted, and you can't reach it over SSH meanwhile. So the installer does two things on Linux:
+
+- **It adds swap** when the server has 8 GiB of memory or less, no swap, and at least 12 GiB free on `/`. It creates a 4 GiB `/swapfile`, or 2 GiB with 2 GiB of memory or under 16 GiB free disk, and sets `vm.swappiness=10` so swap is used only under real memory pressure. It skips this in a container and when `/swapfile` already exists. To skip it, set `ATAC_NO_SWAP=1`.
+- **It limits ATAC's memory.** The `atac` service gets `MemoryHigh` and `MemoryMax`, which leave 15% of memory, and at least 512 MiB, to the rest of the server, such as SSH and Caddy. If ATAC and its agents reach the limit, the kernel stops the largest process, usually an agent, and ATAC keeps running. To change the limits, add a drop-in with `sudo systemctl edit atac`. Updates keep the drop-in.
+
+Previews have their own memory limit and stop when nobody uses them. See [Previews](previews.md#how-atac-runs-your-compose-file).
+
 ## Sign in
 
 At the end, the installer shows a link and a QR code. Open the link on the phone or computer you want to use ATAC on, and create a passkey. That passkey is how you sign in from then on.

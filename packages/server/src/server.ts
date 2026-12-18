@@ -47,6 +47,8 @@ export type ServerOptions = {
 type AppWsData = { kind: "app"; unsubscribes: Map<string, () => void>; stopTask: () => void; stopAgents: () => void; active: boolean };
 /** Terminal scope for installing and signing in to agent CLIs, outside any task. Shells start in the home folder. */
 const AGENT_SETUP = "agentsetup";
+/** Long enough to sign in through a browser on a phone, which drops the terminal's connection while it's away. */
+const SETUP_UNWATCHED_MS = 15 * 60_000;
 
 type TerminalWsData = { kind: "terminal"; taskId: string; termId: string; cols: number; rows: number };
 type WsData = AppWsData | TerminalWsData | PreviewWsData;
@@ -75,6 +77,14 @@ export function startServer(opts: ServerOptions) {
     worktreeOf: (id) => tasks.worktree(id),
     secretsOf: (id) => secrets.previewValues(projectOf(id), () => github.token()),
     shares: previewShares,
+    agentRunning: (id) => {
+      try {
+        const status = tasks.getTask(id).status;
+        return status === "running";
+      } catch {
+        return false;
+      }
+    },
     onTestRun: (id, run) => tasks.testRun(id, run),
   });
   const previewDomain = new PreviewDomain(opts.previewDomain, opts.origins?.[0], (domain) => previews.setDomain(domain));
@@ -200,7 +210,11 @@ export function startServer(opts: ServerOptions) {
       if (req.method === "POST" && action === "probe") return json(await agents.probe(id));
       if (req.method === "POST" && action === "setup") {
         const agent = agents.get(id);
-        return json({ scope: AGENT_SETUP, terminal: terminals.create(AGENT_SETUP, false, { name: agent.name, command: agents.setupCommand(id, browserIsRemote(req, url)) }) });
+        return json({ scope: AGENT_SETUP, terminal: terminals.create(AGENT_SETUP, false, {
+            name: agent.name,
+            command: agents.setupCommand(id, browserIsRemote(req, url)),
+            unwatchedMs: SETUP_UNWATCHED_MS,
+          }) });
       }
       if (req.method === "POST" && action === "refresh") {
         agents.refresh();

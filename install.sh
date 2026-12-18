@@ -15,6 +15,7 @@
 #   ATAC_DIR=~/.atac                    where ATAC keeps itself, its runtimes, and its data
 #   ATAC_CHANNEL=stable|main            newest release (default) or every change on main
 #   ATAC_REPO, ATAC_REF                 where to get ATAC from, and a branch or tag that overrides the channel
+#   ATAC_NO_SWAP=1                      don't add a swapfile on a Linux machine with 8 GiB of memory or less and no swap
 set -euo pipefail
 
 INSTALL_URL="https://raw.githubusercontent.com/jeffreyvr/atac/main/install.sh"
@@ -23,6 +24,23 @@ ATAC_REF="${ATAC_REF:-}"
 ATAC_PORT="${ATAC_PORT:-7420}"
 OS="$(uname -s)"
 ARCH="$(uname -m)"
+
+swap_gib() {
+  local ram_mib=$1 free_mib=$2
+  if [ "$ram_mib" -gt 8192 ] || [ "$free_mib" -lt 12288 ]; then return 0; fi
+  if [ "$ram_mib" -gt 2048 ] && [ "$free_mib" -ge 16384 ]; then echo 4; else echo 2; fi
+}
+
+memory_limits() {
+  local ram_mib=$1 reserve max
+  reserve=$((ram_mib * 15 / 100)); [ "$reserve" -ge 512 ] || reserve=512
+  max=$((ram_mib - reserve))
+  [ "$max" -ge 512 ] || return 0
+  echo "$((max - ram_mib / 10)) $max"
+}
+
+# The tests source this file for the helpers above. It stays one file so that curl | bash can run it.
+if (return 0 2>/dev/null); then return 0; fi
 
 # ── Looks ─────────────────────────────────────────────────────────────────────────────────────────────────────
 if [ -t 1 ]; then BOLD=$'\033[1m' DIM=$'\033[2m' RED=$'\033[31m' YELLOW=$'\033[33m' RESET=$'\033[0m'; else BOLD="" DIM="" RED="" YELLOW="" RESET=""; fi
@@ -303,6 +321,14 @@ case "$ACCESS" in
 esac
 plan_row() { printf '   %s%-11s%s %s\n' "$DIM" "$1" "$RESET" "$2"; }
 
+ram_mib() { awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo; }
+in_container() { { have systemd-detect-virt && systemd-detect-virt -cq; } || [ -f /.dockerenv ] || [ -f /run/.containerenv ]; }
+SWAP_GIB=""
+if [ "$OS" = Linux ] && [ -n "$CAN_ROOT" ] && [ "${ATAC_NO_SWAP:-}" != 1 ] && ! in_container && [ ! -e /swapfile ] \
+  && [ "$(wc -l </proc/swaps)" -le 1 ]; then
+  SWAP_GIB="$(swap_gib "$(ram_mib)" "$(df -Pm / | awk 'NR == 2 { print $4 }')")"
+fi
+
 section "$([ -n "$UPDATING" ] && echo "Here's the update" || echo "Here's the plan")"
 printf '\n'
 plan_row "User" "$TARGET_USER$([ -n "$NEW_USER" ] && echo " (new)")"
@@ -315,6 +341,7 @@ elif [ -n "$WANT_DOCKER" ]; then plan_row "Previews" "Install $([ "$OS" = Darwin
 else plan_row "Previews" "Off, without Docker"; fi
 if [ ${#INSTALL_NAMES[@]} -gt 0 ]; then plan_row "Agents" "$(IFS=,; echo "${INSTALL_NAMES[*]}" | sed 's/,/, /g')"
 else plan_row "Agents" "None to install now; add them in the app"; fi
+[ -z "$SWAP_GIB" ] || plan_row "Swap" "Add $SWAP_GIB GiB at /swapfile, so running out of memory can't freeze this machine"
 printf '\n'
 if [ -n "$INTERACTIVE" ]; then yes_no "Go ahead?" y || { say "Nothing changed."; exit 0; }; fi
 
@@ -399,6 +426,20 @@ if [ ${#missing[@]} -gt 0 ]; then
     if have pacman; then pkgs=("${pkgs[@]/libgomp1/gcc-libs}"); elif ! have zypper; then pkgs=("${pkgs[@]/libgomp1/libgomp}"); fi
   fi
   run "Installing ${missing[*]}" pkg_install "${pkgs[@]}"
+fi
+
+# Swappiness 10 keeps swap for real memory pressure. A filesystem that can't hold a swapfile, such as btrfs
+# without nocow, fails at swapon, and the file is removed again.
+add_swap() {
+  local gib=$1
+  fallocate -l "${gib}G" /swapfile 2>/dev/null || dd if=/dev/zero of=/swapfile bs=1M count=$((gib * 1024)) status=none
+  chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile || { rm -f /swapfile; return 1; }
+  grep -qE '^[[:space:]]*/swapfile[[:space:]]' /etc/fstab || echo '/swapfile none swap sw 0 0' >>/etc/fstab
+  echo 'vm.swappiness=10' >/etc/sysctl.d/99-atac-swap.conf
+  sysctl -p /etc/sysctl.d/99-atac-swap.conf
+}
+if [ -n "$SWAP_GIB" ]; then
+  try_run "Adding $SWAP_GIB GiB of swap" as_root bash -c "$(declare -f add_swap); add_swap $SWAP_GIB" || note "ATAC works without swap, but a busy agent could freeze this machine."
 fi
 
 if [ -n "$NEW_USER" ]; then
@@ -617,6 +658,14 @@ EOF
   launchctl load "$plist"
   LOGS="$ATAC_DIR/atac.log"
 elif have systemctl && [ -d /run/systemd/system ]; then
+  # MemoryHigh and MemoryMax need cgroup v2 and systemd 231, and OOMPolicy needs systemd 243.
+  MEMORY_UNIT=""
+  systemd_version="$(systemctl --version | awk 'NR == 1 { print $2 }')"; systemd_version="${systemd_version%%[!0-9]*}"
+  if [ -f /sys/fs/cgroup/cgroup.controllers ] && [ "${systemd_version:-0}" -ge 231 ]; then
+    read -r mem_high mem_max <<<"$(memory_limits "$(ram_mib)")" || true
+    [ -z "${mem_max:-}" ] || MEMORY_UNIT=$'\n'"MemoryHigh=${mem_high}M"$'\n'"MemoryMax=${mem_max}M"
+    [ "$systemd_version" -lt 243 ] || MEMORY_UNIT+=$'\n'"OOMPolicy=continue"
+  fi
   put_root_file /etc/systemd/system/atac.service <<EOF && CHANGED=1 || true
 [Unit]
 Description=ATAC: Agent Terminal And Code
@@ -627,7 +676,7 @@ User=$TARGET_USER
 EnvironmentFile=$ENV_FILE
 ExecStart=$ATAC_DIR/bin/atac serve
 Restart=always
-RestartSec=2
+RestartSec=2$MEMORY_UNIT
 
 [Install]
 WantedBy=multi-user.target
