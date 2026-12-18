@@ -50,3 +50,7 @@ x-atac:
     port: 8000
     setup: python manage.py migrate --noinput
     health: /
+    # This works when settings.py reads DEBUG from the environment.
+    share:
+      environment:
+        DEBUG: "0"

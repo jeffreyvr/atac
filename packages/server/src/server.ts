@@ -17,6 +17,7 @@ import { handleUpload, serveUpload } from "./uploads.ts";
 import { GitError } from "./git.ts";
 import { SETUP_LABEL, SETUP_PROMPT, SETUP_TITLE, watchPreviewSetup } from "./preview-setup.ts";
 import { PreviewError, PreviewManager, previewSocket, type PreviewWsData } from "./previews.ts";
+import { PreviewShares } from "./preview-shares.ts";
 import { checkSecrets } from "./secret-checks.ts";
 import { SecretStore, secretName, secretValue } from "./secrets.ts";
 import { McpTokens, RemoteMcp } from "./remote-mcp.ts";
@@ -64,6 +65,7 @@ export function startServer(opts: ServerOptions) {
   const tasks = new TaskManager(db, opts.dataDir, agents);
   const secrets = new SecretStore(db);
   const github = new GitHub(db);
+  const previewShares = new PreviewShares(db);
   const projectOf = (taskId: string) => tasks.getTask(taskId).projectId;
   const previews = new PreviewManager(opts.dataDir, {
     domain: opts.previewDomain,
@@ -71,6 +73,7 @@ export function startServer(opts: ServerOptions) {
     httpsOrigin: !!opts.origins?.[0]?.startsWith("https:"),
     worktreeOf: (id) => tasks.worktree(id),
     secretsOf: (id) => secrets.previewValues(projectOf(id), () => github.token()),
+    shares: previewShares,
   });
   tasks.subscribe({
     onEvent() {},
@@ -395,6 +398,17 @@ export function startServer(opts: ServerOptions) {
       const res = await handleFiles(req, url, worktree, m[2] ?? "", tasks.getTask(m[1]!).baseRef);
       if (res) return res;
     }
+    if ((m = path.match(/^\/api\/tasks\/(\w+)\/preview\/shares(?:\/(\w+))?$/))) {
+      const [, id, shareId] = m as [string, string, string | undefined];
+      tasks.getTask(id);
+      const origin = new URL(req.headers.get("origin") ?? url.origin);
+      if (req.method === "GET" && !shareId) return json(previews.sharing(id, origin));
+      if (req.method === "POST" && !shareId) {
+        if (!tasks.worktree(id)) throw new UserError("This task is closed");
+        return json(await previews.share(id, origin, body.hours));
+      }
+      if (req.method === "DELETE" && shareId) return json(previews.revokeShare(id, shareId, origin));
+    }
     if ((m = path.match(/^\/api\/tasks\/(\w+)\/preview(?:\/(\w+))?$/))) {
       const [, id, action] = m as [string, string, string | undefined];
       tasks.getTask(id);
@@ -683,6 +697,7 @@ export function startServer(opts: ServerOptions) {
     auth,
     tasks,
     previews,
+    previewShares,
     push,
     github,
     stop() {

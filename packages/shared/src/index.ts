@@ -101,6 +101,12 @@ export type ServerMessage =
 
 export type SecretRequestItem = { name: string; description?: string; saved: boolean };
 
+export type PreviewShare = { id: string; url: string; createdAt: number; expiresAt: number };
+
+export type PreviewSharing =
+  | { available: false; reason: string }
+  | { available: true; shareEnvironment: Record<string, string>; links: PreviewShare[] };
+
 /** A preview secret as the API shows it: the value never leaves the server. */
 export type ProjectSecret = { name: string; updatedAt: number };
 

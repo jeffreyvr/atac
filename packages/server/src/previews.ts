@@ -1,8 +1,9 @@
-import type { Preview } from "@atac/shared";
+import type { Preview, PreviewSharing } from "@atac/shared";
 import type { Server, ServerWebSocket, WebSocketHandler } from "bun";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SESSION_COOKIE } from "./auth.ts";
+import type { PreviewShares } from "./preview-shares.ts";
 
 const COMPOSE_FILES = [".atac/compose.yaml", ".atac/compose.yml", "compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
 const HEALTH_TIMEOUT_MS = 180_000;
@@ -11,7 +12,15 @@ const LOG_LIMIT = 40_000;
 
 export class PreviewError extends Error {}
 
-export type PreviewConfig = { file: string; service: string; port: number; setup: string | null; health: string; services: string[] };
+export type PreviewConfig = {
+  file: string;
+  service: string;
+  port: number;
+  setup: string | null;
+  health: string;
+  services: string[];
+  shareEnvironment: Record<string, string>;
+};
 
 export function readPreviewConfig(dir: string): PreviewConfig | null {
   for (const rel of COMPOSE_FILES) {
@@ -28,7 +37,11 @@ export function readPreviewConfig(dir: string): PreviewConfig | null {
     const services = Object.keys(doc.services ?? {});
     if (!services.includes(p.service) || !(Number(p.port) > 0))
       throw new PreviewError(`${rel}: x-atac.preview needs \`service\` (one of ${services.join(", ") || "no services"}) and its container \`port\``);
-    return { file, service: p.service, port: Number(p.port), setup: p.setup ? String(p.setup) : null, health: String(p.health ?? "/"), services };
+    const shareEnv = p.share?.environment ?? {};
+    if (typeof shareEnv !== "object" || Array.isArray(shareEnv) || Object.values(shareEnv).some((v) => v !== null && typeof v === "object"))
+      throw new PreviewError(`${rel}: x-atac.preview.share.environment must map variable names to values, such as APP_DEBUG: "false"`);
+    const shareEnvironment = Object.fromEntries(Object.entries(shareEnv).map(([k, v]) => [k, v === null ? "" : String(v)]));
+    return { file, service: p.service, port: Number(p.port), setup: p.setup ? String(p.setup) : null, health: String(p.health ?? "/"), services, shareEnvironment };
   }
   return null;
 }
@@ -42,6 +55,7 @@ type State = {
   setupDone: boolean;
   log: string;
   booting?: Promise<void>;
+  bootedWithShareEnvironment?: boolean;
 };
 
 type Saved = Pick<State, "status" | "url" | "hostPort" | "proxyPort" | "setupDone">;
@@ -79,6 +93,8 @@ type Upgrader = {
   requestIP(req: Request): { address: string } | null;
 };
 
+const SHARE_PATH = "/__atac/share/";
+const SHARE_COOKIE_PREFIX = "share.";
 const isLocalHost = (host: string) => /^(localhost|.+\.localhost|127(\.\d+){3}|\[::1\])(:\d+)?$/i.test(host);
 const LOCAL_PROXY_PEER = { upgrade: () => false, requestIP: () => ({ address: "127.0.0.1" }) };
 const LOOPBACK_IP = /^(127\.\d+\.\d+\.\d+|::1|::ffff:127\.\d+\.\d+\.\d+)$/;
@@ -168,6 +184,7 @@ export class PreviewManager {
       httpsOrigin?: boolean;
       worktreeOf(taskId: string): string | null;
       secretsOf(taskId: string): Promise<Record<string, string>>;
+      shares: PreviewShares;
     },
   ) {
     const suffix = ["atac.localhost", "localhost", opts.domain].filter(Boolean).map((d) => d!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
@@ -344,7 +361,9 @@ export class PreviewManager {
   private async boot(taskId: string, worktree: string, config: PreviewConfig, s: State) {
     const secrets = await this.opts.secretsOf(taskId);
     // Only the names go in the file; Compose reads each value from its own environment.
-    const envLines = [...Object.keys(secrets).map((k) => `      ${k}: ${JSON.stringify(`\${${k}}`)}`), `      ATAC_PREVIEW_URL: ${JSON.stringify(s.url)}`];
+    s.bootedWithShareEnvironment = this.opts.shares.active(taskId).length > 0;
+    const shared = s.bootedWithShareEnvironment ? Object.entries(config.shareEnvironment).map(([k, v]) => `      ${JSON.stringify(k)}: ${JSON.stringify(v)}`) : [];
+    const envLines = [...Object.keys(secrets).map((k) => `      ${k}: ${JSON.stringify(`\${${k}}`)}`), ...shared, `      ATAC_PREVIEW_URL: ${JSON.stringify(s.url)}`];
     const lines = ["services:"];
     for (const name of config.services) {
       lines.push(`  ${JSON.stringify(name)}:`, "    container_name: !reset null");
@@ -412,6 +431,7 @@ export class PreviewManager {
     await run(["docker", "compose", "-p", project(taskId), "down", "-v", "--remove-orphans", "--timeout", "2"]).catch(() => {});
     this.states.delete(taskId);
     this.tokens.delete(taskId);
+    this.opts.shares.removeTask(taskId);
     rmSync(this.dir(taskId), { recursive: true, force: true });
   }
 
@@ -420,6 +440,47 @@ export class PreviewManager {
     if (!s) return "";
     const r = await run(["docker", "compose", "-p", project(taskId), "logs", "--no-color", "--timestamps", "--tail", String(opts.tail ?? 200), ...(opts.service ? [opts.service] : [])]);
     return `${s.log}${r.out.trim() ? `\n--- container logs ---\n${redact(r.out, await this.opts.secretsOf(taskId))}` : ""}`;
+  }
+
+  sharing(taskId: string, origin: URL): PreviewSharing {
+    if (!this.opts.domain)
+      return {
+        available: false,
+        reason:
+          "Sharing needs a preview domain. Without one, previews open on *.localhost or through this ATAC's own address, which only you can reach. Set ATAC_PREVIEW_DOMAIN to a wildcard domain that points at ATAC, such as preview.example.com for *.preview.example.com.",
+      };
+    const base = this.states.get(taskId)?.url ?? `${origin.protocol}//${taskId}.${this.opts.domain}`;
+    const links = this.opts.shares.active(taskId).map((l) => ({ id: l.id, url: `${base}${SHARE_PATH}${l.secret}`, createdAt: l.createdAt, expiresAt: l.expiresAt }));
+    return { available: true, shareEnvironment: this.shareEnvironment(taskId), links };
+  }
+
+  private shareEnvironment(taskId: string): Record<string, string> {
+    const worktree = this.opts.worktreeOf(taskId);
+    try {
+      return (worktree && readPreviewConfig(worktree)?.shareEnvironment) || {};
+    } catch {
+      return {};
+    }
+  }
+
+  async share(taskId: string, origin: URL, hours: unknown): Promise<PreviewSharing> {
+    const before = this.sharing(taskId, origin);
+    if (!before.available) throw new PreviewError(before.reason);
+    this.opts.shares.create(taskId, hours);
+    if (Object.keys(before.shareEnvironment).length) await this.restartWithShareEnvironment(taskId, origin);
+    return this.sharing(taskId, origin);
+  }
+
+  private async restartWithShareEnvironment(taskId: string, origin: URL) {
+    const s = this.states.get(taskId);
+    if (!s || (s.status !== "running" && s.status !== "starting") || s.bootedWithShareEnvironment) return;
+    await this.stop(taskId);
+    await this.startFrom(taskId, this.lastUserOrigin ?? origin);
+  }
+
+  revokeShare(taskId: string, id: string, origin: URL): PreviewSharing {
+    this.opts.shares.revoke(taskId, id);
+    return this.sharing(taskId, origin);
   }
 
   services(taskId: string): string[] | null {
@@ -489,13 +550,29 @@ export class PreviewManager {
       return new Response(null, { status: 302, headers });
     }
 
+    if (url.pathname.startsWith(SHARE_PATH)) {
+      const share = this.opts.shares.check(taskId, url.pathname.slice(SHARE_PATH.length));
+      if (!share) return page(410, "This link no longer works", "It expired, or the person who shared it revoked it. Ask them for a new link.");
+      const maxAge = Math.max(1, Math.floor((share.expiresAt - Date.now()) / 1000));
+      const secure = origin.proto === "https" ? "; Secure" : "";
+      const headers = new Headers({ location: "/", "set-cookie": `${cookieName}=${SHARE_COOKIE_PREFIX}${share.secret}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure}` });
+      return new Response(null, { status: 302, headers });
+    }
+
     const cookies = (req.headers.get("cookie") ?? "").split(/;\s*/).filter(Boolean);
+    const signedIn = cookies.filter((c) => c.startsWith(`${cookieName}=`)).map((c) => c.slice(cookieName.length + 1));
     const token = this.tokens.get(taskId);
-    if (!token || !cookies.includes(`${cookieName}=${token}`)) return page(401, "Sign in through ATAC", "Open this preview from its task in ATAC.");
+    const owner = !!token && signedIn.includes(token);
+    if (!owner) {
+      const keys = signedIn.filter((v) => v.startsWith(SHARE_COOKIE_PREFIX)).map((v) => v.slice(SHARE_COOKIE_PREFIX.length));
+      if (!keys.length) return page(401, "Sign in through ATAC", "Open this preview from its task in ATAC.");
+      if (!keys.some((key) => this.opts.shares.check(taskId, key))) return page(410, "This link no longer works", "It expired, or the person who shared it revoked it. Ask them for a new link.");
+    }
 
     const s = this.states.get(taskId);
     if (s?.status === "starting") return page(503, "The preview is starting", "Reload in a few seconds.");
-    if (s?.status !== "running" || !s.hostPort) return page(503, "This preview isn't running", "Start it from the task's Preview tab in ATAC.");
+    if (s?.status !== "running" || !s.hostPort)
+      return page(503, "This preview isn't running", owner ? "Start it from the task's Preview tab in ATAC." : "Ask the person who shared it to start it again.");
 
     const headers = new Headers(req.headers);
     const kept = cookies.filter((c) => !c.startsWith(`${SESSION_COOKIE}=`) && !c.startsWith("atac_preview_"));

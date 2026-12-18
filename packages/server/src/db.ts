@@ -51,6 +51,13 @@ export function openDb(file: string): Database {
       options TEXT,
       created_at INTEGER NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS preview_shares (
+      id TEXT PRIMARY KEY,
+      task_id TEXT NOT NULL,
+      secret TEXT NOT NULL UNIQUE,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL

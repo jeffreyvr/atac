@@ -26,6 +26,9 @@ x-atac:
     port: 8000       # the port it listens on inside the container
     setup: <command> # optional: runs once with \`sh -c\` inside \`service\` after the first start
     health: /        # optional: ATAC shows the preview once this path answers with a status below 500
+    share:           # optional: variables set in every service while a link shares the preview outside ATAC
+      environment:   # use them to turn off debug pages, which show environment variables and secrets
+        APP_DEBUG: "false"
 \`\`\`
 
 How ATAC runs it:

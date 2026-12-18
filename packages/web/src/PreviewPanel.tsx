@@ -1,9 +1,10 @@
 import type { Preview, Task } from "@atac/shared";
-import { Container, ExternalLink, KeyRound, Play, RotateCw, ScrollText, Sparkles, Square, X } from "lucide-react";
+import { Container, ExternalLink, KeyRound, Play, Share2, RotateCw, ScrollText, Sparkles, Square, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "./api.ts";
 import { Alert, Button, Dialog, errorMessage, IconButton, Loader } from "./components/index.ts";
 import { PreviewSecrets } from "./PreviewSecrets.tsx";
+import { PreviewShare } from "./PreviewShare.tsx";
 import { navigate } from "./router.ts";
 
 export function PreviewPanel({ task, onTaskCreated }: { task: Task; onTaskCreated(): Promise<void> }) {
@@ -12,6 +13,7 @@ export function PreviewPanel({ task, onTaskCreated }: { task: Task; onTaskCreate
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [secretsOpen, setSecretsOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
   // Bumping it reloads the frame; the frame's own location is on another origin, so it can't be read.
   const [frame, setFrame] = useState(0);
   const closed = task.status === "merged" || task.status === "discarded";
@@ -95,6 +97,7 @@ export function PreviewPanel({ task, onTaskCreated }: { task: Task; onTaskCreate
         <span className="min-w-0 flex-1 truncate text-xs text-subtle" title={url ?? undefined}>
           {url?.replace(/^https?:\/\//, "")}
         </span>
+        {status !== "unavailable" && !closed && <IconButton icon={Share2} label="Share" size="sm" onClick={() => setShareOpen(true)} />}
         <IconButton icon={KeyRound} label="Secrets" size="sm" onClick={() => setSecretsOpen(true)} />
         {status !== "unavailable" && (
           <IconButton icon={ScrollText} label="Logs" size="sm" onClick={openLogs} />
@@ -154,6 +157,17 @@ export function PreviewPanel({ task, onTaskCreated }: { task: Task; onTaskCreate
           </header>
           <div className="min-h-0 flex-1 overflow-y-auto p-5">
             <PreviewSecrets projectId={task.projectId} running={status === "running"} />
+          </div>
+        </Dialog>
+      )}
+      {shareOpen && (
+        <Dialog label="Share the preview" onClose={() => setShareOpen(false)} className="sm:h-auto sm:max-h-[min(640px,calc(100vh-3rem))] sm:max-w-xl">
+          <header className="flex h-14 shrink-0 items-center border-b border-border px-5">
+            <h2 className="mr-auto text-sm font-semibold">Share the preview</h2>
+            <IconButton icon={X} label="Close" size="sm" onClick={() => setShareOpen(false)} className="-mr-2" />
+          </header>
+          <div className="min-h-0 flex-1 overflow-y-auto p-5">
+            <PreviewShare taskId={task.id} running={status === "running"} />
           </div>
         </Dialog>
       )}

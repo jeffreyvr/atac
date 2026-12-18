@@ -81,6 +81,28 @@ On a server, previews work best with their own domain, such as `*.preview.exampl
 
 Merging or discarding a task deletes its preview, including its data.
 
+## Share a preview
+
+To show a feature to someone without an ATAC account, open the task's Preview tab, choose Share, pick how long the link lasts, and choose Create link. The link lasts 1 hour, 1 day or 7 days, and 1 day is the default. Anyone with the link can open the preview until the link expires or you revoke it. Revoking a link stops it at once, even for visitors who already opened it. Merging or discarding the task deletes its links.
+
+A link opens only that task's preview. Visitors don't get an ATAC session, so they can't open ATAC, its API or its WebSocket, and ATAC doesn't pass the link's key on to the app.
+
+Sharing needs a preview domain, `ATAC_PREVIEW_DOMAIN`, that the visitor can reach. Previews on `*.localhost`, or on ATAC's own address, open only on your own devices, so ATAC doesn't offer sharing there.
+
+Debug pages can show the preview's environment variables, including your secrets, to anyone with the link. Laravel's error page is one example. Turn them off for shared previews in the `x-atac` block:
+
+```yaml
+x-atac:
+  preview:
+    service: web
+    port: 8000
+    share:
+      environment:
+        APP_DEBUG: "false"
+```
+
+ATAC sets these variables in every service while at least one link is active. Creating the first link restarts a running preview with them. They stay until the preview's next start after the last link is gone.
+
 ## Secrets
 
 Some apps need a license key or an API key to run. Add them under Secrets on the Preview tab, or wait for an agent to ask: it shows a form in the chat where you fill them in.

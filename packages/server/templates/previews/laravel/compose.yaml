@@ -81,3 +81,6 @@ x-atac:
       ([ -f package-lock.json ] && npm ci --no-audit --no-fund || npm install --no-audit --no-fund) &&
       rm -f public/hot && npm run build
     health: /
+    share:
+      environment:
+        APP_DEBUG: "false"
