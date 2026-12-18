@@ -90,6 +90,12 @@ export function TaskView({ task, tab, app }: { task: Task; tab: TaskTab; app: Ap
   const [menuError, setMenuError] = useState("");
   const keys = useBindings();
 
+  const [previewMountedFor, setPreviewMountedFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (tab === "preview") setPreviewMountedFor(task.id);
+  }, [tab, task.id]);
+  const mountPreview = tab === "preview" || previewMountedFor === task.id;
+
   useEffect(() => markSeen(task.id), [task.id, task.updatedAt]);
 
   // Celebrate only a merge seen live, not opening a task that was merged earlier.
@@ -144,12 +150,15 @@ export function TaskView({ task, tab, app }: { task: Task; tab: TaskTab; app: Ap
         <Feed task={task} events={events} before={feed.taskId === task.id ? feed.before : null} onOlder={prependOlder} loading={loading} app={app} />
       ) : tab === "review" ? (
         <Review task={task} events={events} reload={app.reload} />
-      ) : tab === "preview" ? (
-        <PreviewPanel task={task} onTaskCreated={app.reload} />
       ) : tab === "files" ? (
         <FilesPanel task={task} />
-      ) : (
+      ) : tab === "terminal" ? (
         <TerminalPanel task={task} />
+      ) : null}
+      {mountPreview && (
+        <div className={tab === "preview" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+          <PreviewPanel key={task.id} task={task} active={tab === "preview"} onTaskCreated={app.reload} />
+        </div>
       )}
       </div>
     </div>

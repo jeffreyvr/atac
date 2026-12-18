@@ -1,5 +1,5 @@
 import type { Preview, Task } from "@atac/shared";
-import { Container, ExternalLink, KeyRound, Play, Share2, RotateCw, ScrollText, Sparkles, Square, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Container, ExternalLink, KeyRound, Play, Share2, RotateCw, ScrollText, Sparkles, Square, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "./api.ts";
 import { Alert, Button, Dialog, errorMessage, IconButton, Loader } from "./components/index.ts";
@@ -7,19 +7,41 @@ import { PreviewSecrets } from "./PreviewSecrets.tsx";
 import { PreviewShare } from "./PreviewShare.tsx";
 import { navigate } from "./router.ts";
 
-export function PreviewPanel({ task, onTaskCreated }: { task: Task; onTaskCreated(): Promise<void> }) {
+export function PreviewPanel({ task, active, onTaskCreated }: { task: Task; active: boolean; onTaskCreated(): Promise<void> }) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [logs, setLogs] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [secretsOpen, setSecretsOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
-  // Bumping it reloads the frame; the frame's own location is on another origin, so it can't be read.
-  const [frame, setFrame] = useState(0);
+  const [homeLoads, setHomeLoads] = useState(0);
+  const [reportedNav, setReportedNav] = useState<FrameNav | null>(null);
+  const frameRef = useRef<HTMLIFrameElement>(null);
   const closed = task.status === "merged" || task.status === "discarded";
 
   const refresh = useCallback(() => api.preview(task.id).then(setPreview, (e) => setError(errorMessage(e))), [task.id]);
-  useEffect(() => void refresh(), [refresh]);
+  const closePortalDialogs = () => {
+    setLogs(null);
+    setSecretsOpen(false);
+    setShareOpen(false);
+  };
+  useEffect(() => {
+    if (active) void refresh();
+    else closePortalDialogs();
+  }, [active, refresh]);
+
+  useEffect(() => {
+    setReportedNav(null);
+    const onMessage = (e: MessageEvent) => {
+      if (e.source && e.source === frameRef.current?.contentWindow && e.data?.atacPreview === "location")
+        setReportedNav({ href: String(e.data.href), canGoBack: !!e.data.canGoBack, canGoForward: !!e.data.canGoForward });
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [homeLoads, preview?.status]);
+
+  const tell = (cmd: "back" | "forward" | "reload") => frameRef.current?.contentWindow?.postMessage({ atacPreview: cmd }, "*");
+  const reload = () => (reportedNav ? tell("reload") : setHomeLoads((f) => f + 1));
 
   const starting = preview?.status === "starting";
   const logsOpen = logs !== null;
@@ -94,8 +116,15 @@ export function PreviewPanel({ task, onTaskCreated }: { task: Task; onTaskCreate
           <span className={`size-1.5 rounded-full ${dot}`} />
           <span className={url ? "max-sm:sr-only" : ""}>{label}</span>
         </span>
-        <span className="min-w-0 flex-1 truncate text-xs text-subtle" title={url ?? undefined}>
-          {url?.replace(/^https?:\/\//, "")}
+        {status === "running" && (
+          <div className="flex shrink-0 items-center">
+            <IconButton icon={ArrowLeft} label="Back" size="sm" disabled={!reportedNav?.canGoBack} onClick={() => tell("back")} />
+            <IconButton icon={ArrowRight} label="Forward" size="sm" disabled={!reportedNav?.canGoForward} onClick={() => tell("forward")} />
+            <IconButton icon={RotateCw} label="Reload" size="sm" onClick={reload} />
+          </div>
+        )}
+        <span className="min-w-0 flex-1 truncate text-xs text-subtle" title={reportedNav?.href ?? url ?? undefined}>
+          {(reportedNav?.href ?? url)?.replace(/^https?:\/\//, "")}
         </span>
         {status !== "unavailable" && !closed && <IconButton icon={Share2} label="Share" size="sm" onClick={() => setShareOpen(true)} />}
         <IconButton icon={KeyRound} label="Secrets" size="sm" onClick={() => setSecretsOpen(true)} />
@@ -104,7 +133,6 @@ export function PreviewPanel({ task, onTaskCreated }: { task: Task; onTaskCreate
         )}
         {status === "running" && (
           <>
-            <IconButton icon={RotateCw} label="Reload" size="sm" onClick={() => setFrame((f) => f + 1)} />
             <IconButton icon={Square} label="Stop" size="sm" disabled={busy} onClick={() => act(() => api.stopPreview(task.id))} />
             <IconButton icon={ExternalLink} label="Open in new tab" size="sm" onClick={() => window.open(api.previewOpenUrl(task.id), "_blank", "noopener")} />
           </>
@@ -122,7 +150,7 @@ export function PreviewPanel({ task, onTaskCreated }: { task: Task; onTaskCreate
       </div>
       {status === "running" ? (
         <div className="relative flex min-h-0 flex-1 flex-col">
-          <iframe key={frame} title="Preview" src={api.previewOpenUrl(task.id)} className="min-h-0 w-full flex-1 bg-white" />
+          <iframe key={homeLoads} ref={frameRef} title="Preview" src={api.previewOpenUrl(task.id)} className="min-h-0 w-full flex-1 bg-white" />
           {error && (
             <div className="absolute inset-x-3 top-3 flex items-start gap-1 rounded-lg bg-bg shadow-lg">
               <div className="min-w-0 flex-1">
@@ -183,6 +211,8 @@ export function PreviewPanel({ task, onTaskCreated }: { task: Task; onTaskCreate
     </div>
   );
 }
+
+type FrameNav = { href: string; canGoBack: boolean; canGoForward: boolean };
 
 function LogOutput({ text }: { text: string }) {
   const ref = useRef<HTMLPreElement>(null);

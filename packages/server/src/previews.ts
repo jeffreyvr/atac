@@ -96,6 +96,45 @@ type Upgrader = {
 const SHARE_PATH = "/__atac/share/";
 const SHARE_COOKIE_PREFIX = "share.";
 const isLocalHost = (host: string) => /^(localhost|.+\.localhost|127(\.\d+){3}|\[::1\])(:\d+)?$/i.test(host);
+const FRAME_SCRIPT_PATH = "/__atac/frame.js";
+
+/**
+ * Back and forward run only when the Navigation API reports an entry to go to. In an iframe with no entry of its own,
+ * history.back() navigates ATAC's page instead.
+ */
+const FRAME_SCRIPT = `(() => {
+  if (window.parent === window || window.__atacPreview) return;
+  window.__atacPreview = true;
+  const nav = window.navigation;
+  const report = () => window.parent.postMessage({ atacPreview: "location", href: location.href, canGoBack: !!nav?.canGoBack, canGoForward: !!nav?.canGoForward }, "*");
+  for (const name of ["pushState", "replaceState"]) {
+    const original = history[name];
+    history[name] = function (...args) { const r = original.apply(this, args); report(); return r; };
+  }
+  addEventListener("popstate", report);
+  addEventListener("hashchange", report);
+  nav?.addEventListener("currententrychange", report);
+  addEventListener("message", (e) => {
+    if (e.source !== window.parent) return;
+    const cmd = e.data?.atacPreview;
+    if (cmd === "back" && nav?.canGoBack) history.back();
+    else if (cmd === "forward" && nav?.canGoForward) history.forward();
+    else if (cmd === "reload") location.reload();
+  });
+  report();
+})();
+`;
+
+/** Inserts the script after any doctype, so the page keeps its rendering mode. */
+export function injectFrameScript(html: string): string {
+  const tag = `<script src="${FRAME_SCRIPT_PATH}"></script>`;
+  const at = /<head\b[^>]*>/i.exec(html) ?? /<!doctype[^>]*>/i.exec(html);
+  return at ? html.slice(0, at.index + at[0].length) + tag + html.slice(at.index + at[0].length) : tag + html;
+}
+
+const isPreviewTabPage = (req: Request, res: Response, headers: Headers) =>
+  req.headers.get("sec-fetch-dest") === "iframe" && !!headers.get("content-type")?.startsWith("text/html") && res.status !== 204 && res.status !== 304;
+
 const LOCAL_PROXY_PEER = { upgrade: () => false, requestIP: () => ({ address: "127.0.0.1" }) };
 const LOOPBACK_IP = /^(127\.\d+\.\d+\.\d+|::1|::ffff:127\.\d+\.\d+\.\d+)$/;
 const firstValue = (v: string | null) => v?.split(",")[0]?.trim() || null;
@@ -561,6 +600,9 @@ export class PreviewManager {
       return new Response(null, { status: 302, headers });
     }
 
+    if (url.pathname === FRAME_SCRIPT_PATH)
+      return new Response(FRAME_SCRIPT, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache" } });
+
     if (url.pathname.startsWith(SHARE_PATH)) {
       const share = this.opts.shares.check(taskId, url.pathname.slice(SHARE_PATH.length));
       if (!share) return page(410, "This link no longer works", "It expired, or the person who shared it revoked it. Ask them for a new link.");
@@ -618,6 +660,8 @@ export class PreviewManager {
     const out = new Headers(res.headers);
     out.delete("content-encoding");
     out.delete("content-length");
+    if (owner && isPreviewTabPage(req, res, out))
+      return new Response(injectFrameScript(await res.text()), { status: res.status, statusText: res.statusText, headers: out });
     return new Response(res.body, { status: res.status, statusText: res.statusText, headers: out });
   }
 

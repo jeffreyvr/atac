@@ -135,6 +135,11 @@ x-atac:
     const home = await viaPreview(first.url, { cookie: both });
     expect(home.status).toBe(200);
     expect(await home.text()).toBe("hello preview\n");
+    const framed = await viaPreview(first.url, { cookie: both, "sec-fetch-dest": "iframe" });
+    expect(await framed.text()).toBe('<script src="/__atac/frame.js"></script>hello preview\n');
+    const frameScript = await viaPreview(`${first.url}/__atac/frame.js`);
+    expect(frameScript.headers.get("content-type")).toContain("javascript");
+    expect(await frameScript.text()).toContain('postMessage({ atacPreview: "location"');
     expect((await (await viaPreview(`${first.url}/cgi-bin/cookies`, { cookie: both })).text()).trim()).toBe("cookies=app_cookie=1");
     expect(readFileSync(join(root, "data/worktrees", first.id, "www/url.txt"), "utf8").trim()).toBe(first.url);
 
