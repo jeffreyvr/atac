@@ -100,6 +100,7 @@ export function useDictation(onText: (text: string) => void) {
       }
     };
     recorder.start();
+    void dictation.warmUp().catch(() => {});
     setStatus("recording");
     tick();
     if (stopEarly.current) recorder.stop();

@@ -304,6 +304,10 @@ export function startServer(opts: ServerOptions) {
       if (req.method === "GET") return json(dictation.state());
       if (req.method === "POST") return json(dictation.update(body));
     }
+    if (path === "/api/dictation/warm-up" && req.method === "POST") {
+      dictation.warmUp();
+      return json({ ok: true });
+    }
     if (path === "/api/dictation/transcribe" && req.method === "POST")
       return json(await dictation.transcribe(new Uint8Array(await req.arrayBuffer()), url.searchParams.get("hint") ?? undefined));
     if ((m = path.match(/^\/api\/dictation\/models\/([\w-]+)$/))) {

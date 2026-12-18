@@ -7,8 +7,8 @@ import { join } from "node:path";
 import { UserError } from "./errors.ts";
 
 const MODELS = [
-  { id: "base", file: "ggml-base.bin", name: "Base", size: 147_951_465, note: "Fastest. Fine for short prompts." },
-  { id: "small", file: "ggml-small.bin", name: "Small", size: 487_601_967, note: "A good balance on a server." },
+  { id: "base", file: "ggml-base.bin", name: "Base", size: 147_951_465, note: "Fastest. The one to use on a server with few cores." },
+  { id: "small", file: "ggml-small.bin", name: "Small", size: 487_601_967, note: "More accurate. Needs 8 or more cores to keep up on a server." },
   { id: "large-v3-turbo", file: "ggml-large-v3-turbo-q5_0.bin", name: "Large v3 Turbo", size: 574_041_195, note: "Best quality. Quick on a Mac, a few seconds per clip on a server CPU." },
 ];
 const MODEL_URL = process.env.ATAC_WHISPER_MODEL_URL ?? "https://huggingface.co/ggerganov/whisper.cpp/resolve/main";
@@ -22,6 +22,7 @@ const CLOUD = {
 const ENGINES: DictationEngine[] = ["auto", "local", "groq", "openai", "custom"];
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 const IDLE_MS = 15 * 60_000;
+const MIN_CORES_FOR_SMALL = 8;
 
 /**
  * Whisper encodes a 30-second window (1500 frames, 50 per second) however short the clip is.
@@ -78,7 +79,8 @@ export class Dictation {
   }
 
   private suggestedModel() {
-    return platform() === "darwin" && arch() === "arm64" ? "large-v3-turbo" : "small";
+    if (platform() === "darwin" && arch() === "arm64") return "large-v3-turbo";
+    return availableParallelism() >= MIN_CORES_FOR_SMALL ? "small" : "base";
   }
 
   private localModel(s = this.settings()): string {
@@ -267,6 +269,15 @@ export class Dictation {
     return { text: /^\([^)]*\)$/.test(clean) ? "" : clean, provider };
   }
 
+  warmUp() {
+    const s = this.settings();
+    const server = this.serverBinary();
+    if (this.active(s) !== "local" || !server) return;
+    const warm = this.startServer(server, this.localModel(s));
+    clearTimeout(warm.idle);
+    warm.idle = setTimeout(() => this.shutdown(), IDLE_MS);
+  }
+
   private async local(audio: Uint8Array, s: Settings, prompt?: string): Promise<string> {
     const model = this.localModel(s);
     const ctx = audioContext(audio);
@@ -320,7 +331,15 @@ export class Dictation {
           await proc.exited;
           throw new UserError(missingLibrary(log) ?? `Whisper didn't start (exit ${proc.exitCode}): ${log.trim().split("\n").slice(-2).join(" ")}`);
         }
-        if (await fetch("http://whisper/", { unix: socket }).then((r) => r.ok, () => false)) return;
+        if (await fetch("http://whisper/", { unix: socket }).then((r) => r.ok, () => false)) {
+          // The first inference after loading runs about 8 s slower on a small server; pay that on a second of silence.
+          const form = new FormData();
+          form.append("file", new Blob([silentWav(1)], { type: "audio/wav" }), "warmup.wav");
+          form.append("language", "en");
+          form.append("audio_ctx", "384");
+          await fetch("http://whisper/inference", { method: "POST", body: form, unix: socket }).catch(() => {});
+          return;
+        }
         await Bun.sleep(100);
       }
       throw new UserError("Whisper took over two minutes to load the model");
@@ -383,6 +402,25 @@ export class Dictation {
     }
     return data?.text ?? "";
   }
+}
+
+function silentWav(seconds: number): Uint8Array<ArrayBuffer> {
+  const bytes = seconds * 16_000 * 2;
+  const wav = new Uint8Array(44 + bytes);
+  const view = new DataView(wav.buffer);
+  wav.set(new TextEncoder().encode("RIFF"), 0);
+  view.setUint32(4, 36 + bytes, true);
+  wav.set(new TextEncoder().encode("WAVEfmt "), 8);
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 16_000, true);
+  view.setUint32(28, 32_000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  wav.set(new TextEncoder().encode("data"), 36);
+  view.setUint32(40, bytes, true);
+  return wav;
 }
 
 export function missingLibrary(stderr: string): string | null {

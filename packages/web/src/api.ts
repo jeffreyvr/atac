@@ -199,6 +199,7 @@ export const dictation = {
   update: (patch: Record<string, unknown>) => post<DictationState>("/api/dictation", patch),
   install: (model: string) => post<DictationState>(`/api/dictation/models/${model}`),
   remove: (model: string) => del<DictationState>(`/api/dictation/models/${model}`),
+  warmUp: () => post("/api/dictation/warm-up"),
   async transcribe(wav: Blob): Promise<string> {
     const res = await fetch("/api/dictation/transcribe", { method: "POST", credentials: "same-origin", headers: { "content-type": "audio/wav" }, body: wav });
     const data = (await res.json().catch(() => null)) as { text?: string; error?: string } | null;
