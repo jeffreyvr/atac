@@ -2,7 +2,7 @@ import type { Project, Task } from "@atac/shared";
 import { Check, Ellipsis, ImageMinus, ImageUp, RefreshCw, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { api } from "./api.ts";
-import { errorMessage, IconButton, Menu, MenuItem, MenuSeparator, Loader } from "./components/index.ts";
+import { errorMessage, flash, IconButton, Menu, MenuItem, MenuSeparator, Loader } from "./components/index.ts";
 import { squareImage } from "./image.ts";
 import { navigate } from "./router.ts";
 
@@ -11,35 +11,32 @@ type Props = {
   tasks: Task[];
   revealOnHover?: boolean;
   onChanged(): Promise<void> | void;
-  onError(message: string): void;
 };
 
-export function ProjectMenu({ project, tasks, revealOnHover, onChanged, onError }: Props) {
+export function ProjectMenu({ project, tasks, revealOnHover, onChanged }: Props) {
   const [confirming, setConfirming] = useState(false);
   const [fetching, setFetching] = useState<"busy" | "done" | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const threads = tasks.filter((t) => t.projectId === project.id && t.status !== "discarded").length;
 
   async function act(fn: () => Promise<unknown>) {
-    onError("");
     try {
       await fn();
       await onChanged();
     } catch (e) {
-      onError(errorMessage(e));
+      flash(errorMessage(e));
     }
   }
 
   async function fetchOrigin() {
     setFetching("busy");
-    onError("");
     try {
       await api.fetchProject(project.id);
       setFetching("done");
       setTimeout(() => setFetching(null), 2000);
     } catch (e) {
       setFetching(null);
-      onError(errorMessage(e));
+      flash(errorMessage(e));
     }
   }
 
@@ -55,7 +52,7 @@ export function ProjectMenu({ project, tasks, revealOnHover, onChanged, onError 
           e.target.value = "";
           if (!file) return;
           const icon = await squareImage(file).catch(() => null);
-          if (!icon) return onError("Couldn't read that image");
+          if (!icon) return flash("Couldn't read that image");
           void act(() => api.setProjectIcon(project.id, icon));
         }}
       />
@@ -133,7 +130,7 @@ export function ProjectMenu({ project, tasks, revealOnHover, onChanged, onError 
   );
 }
 
-export function DeleteArchivedButton({ archived, onError, className = "" }: { archived: Task[]; onError(message: string): void; className?: string }) {
+export function DeleteArchivedButton({ archived, className = "" }: { archived: Task[]; className?: string }) {
   const count = archived.length;
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -144,13 +141,12 @@ export function DeleteArchivedButton({ archived, onError, className = "" }: { ar
       onClick={async () => {
         if (!confirming) return setConfirming(true);
         setBusy(true);
-        onError("");
-        try {
+            try {
           await api.deleteArchived();
           const open = location.pathname.match(/^\/t\/(\w+)/)?.[1];
           if (archived.some((t) => t.id === open)) navigate("/", true);
         } catch (e) {
-          onError(errorMessage(e));
+          flash(errorMessage(e));
         } finally {
           setBusy(false);
           setConfirming(false);

@@ -2,18 +2,16 @@ import { FolderPlus } from "lucide-react";
 import { useState } from "react";
 import { AddProjectDialog } from "./AddProject.tsx";
 import type { AppData } from "./App.tsx";
-import { Alert, Button, ProjectIcon } from "./components/index.ts";
+import { Button, ProjectIcon } from "./components/index.ts";
 import { DeleteArchivedButton, ProjectMenu } from "./ProjectMenu.tsx";
 
 export function ProjectsSettings({ app }: { app: AppData }) {
-  const [error, setError] = useState("");
   const [adding, setAdding] = useState(false);
   const archived = app.tasks.filter((t) => t.archived);
   const open = (id: string) => app.tasks.filter((t) => t.projectId === id && !t.archived && t.status !== "merged" && t.status !== "discarded").length;
 
   return (
     <div className="space-y-6">
-      <Alert>{error}</Alert>
       {app.projects.length > 0 && (
         <ul className="divide-y divide-border rounded-xl border border-border">
           {app.projects.map((p) => (
@@ -26,7 +24,7 @@ export function ProjectsSettings({ app }: { app: AppData }) {
                   <span className="font-mono">{p.path}</span>
                 </div>
               </div>
-              <ProjectMenu project={p} tasks={app.tasks} onChanged={app.reload} onError={setError} />
+              <ProjectMenu project={p} tasks={app.tasks} onChanged={app.reload} />
             </li>
           ))}
         </ul>
@@ -35,7 +33,7 @@ export function ProjectsSettings({ app }: { app: AppData }) {
         <Button size="sm" variant="outline" icon={FolderPlus} onClick={() => setAdding(true)}>
           Add project
         </Button>
-        {archived.length > 0 && <DeleteArchivedButton archived={archived} onError={setError} className="h-8 px-2" />}
+        {archived.length > 0 && <DeleteArchivedButton archived={archived} className="h-8 px-2" />}
       </div>
       {adding && <AddProjectDialog app={app} onClose={() => (setAdding(false), void app.reload())} />}
     </div>

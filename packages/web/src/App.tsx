@@ -5,7 +5,7 @@ import { api, ApiError } from "./api.ts";
 import { AuthScreen } from "./AuthScreen.tsx";
 import { DesktopSignIn } from "./DesktopSignIn.tsx";
 import { handleDesktopMenu } from "./desktop.ts";
-import { Alert, IconButton, Menu, MenuItem, MenuLabel, SignalIcon, SignalMark, strongestSignal, taskSignal } from "./components/index.ts";
+import { Flashes, IconButton, Menu, MenuItem, MenuLabel, SignalIcon, SignalMark, strongestSignal, taskSignal } from "./components/index.ts";
 import { Home } from "./Home.tsx";
 import { navigate, useRoute } from "./router.ts";
 import { filesUrl } from "./FilesPanel.tsx";
@@ -81,7 +81,6 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [toggleSidebar]);
   const [showArchived, setShowArchived] = useState(false);
-  const [menuError, setMenuError] = useState("");
   const collapsedProjects = useCollapsedProjects();
 
   const checkAuth = useCallback(() => api.authState().then(setAuth), []);
@@ -176,11 +175,6 @@ export function App() {
           </Menu>
           <IconButton icon={Plus} label={`New thread (${formatCombo(keys.newThread)})`} size="sm" onClick={() => navigate("/")} />
         </div>
-        {menuError && (
-          <div className="px-3 pb-2">
-            <Alert>{menuError}</Alert>
-          </div>
-        )}
         <nav className="flex-1 space-y-px overflow-y-auto px-2 pb-3">
           {groups.map(({ project, tasks }) => (
             <ProjectGroup
@@ -192,7 +186,6 @@ export function App() {
               closed={collapsedProjects.ids.includes(project.id)}
               onToggle={() => collapsedProjects.toggle(project.id)}
               onChanged={reload}
-              onError={setMenuError}
             />
           ))}
           {archived.length > 0 && (
@@ -208,9 +201,9 @@ export function App() {
               {showArchived && (
                 <>
                   {archived.map((t) => (
-                    <TaskRow key={t.id} task={t} active={openTask?.id === t.id} onError={setMenuError} muted />
+                    <TaskRow key={t.id} task={t} active={openTask?.id === t.id} muted />
                   ))}
-                  <DeleteArchivedButton archived={archived} onError={setMenuError} className="h-8 w-full px-2.5" />
+                  <DeleteArchivedButton archived={archived} className="h-8 w-full px-2.5" />
                 </>
               )}
             </div>
@@ -256,6 +249,7 @@ export function App() {
         )}
       </main>
       <SettingsDialog app={app} />
+      <Flashes />
       {searching && <SearchDialog app={app} onClose={() => setSearching(false)} />}
     </div>
   );
@@ -376,7 +370,6 @@ function ProjectGroup({
   closed,
   onToggle,
   onChanged,
-  onError,
 }: {
   project: Project;
   tasks: Task[];
@@ -385,7 +378,6 @@ function ProjectGroup({
   closed: boolean;
   onToggle(): void;
   onChanged(): Promise<void>;
-  onError(message: string): void;
 }) {
   const [showAll, setShowAll] = useState(false);
   const shown = visibleThreads(tasks, activeId, closed, showAll);
@@ -400,10 +392,10 @@ function ProjectGroup({
             className={`size-3.5 shrink-0 text-subtle opacity-0 transition group-hover/project:opacity-100 group-focus-visible/project:opacity-100 ${closed ? "" : "rotate-90"}`}
           />
         </button>
-        <ProjectMenu project={project} tasks={allTasks} revealOnHover onChanged={onChanged} onError={onError} />
+        <ProjectMenu project={project} tasks={allTasks} revealOnHover onChanged={onChanged} />
       </div>
       {shown.map((t) => (
-        <TaskRow key={t.id} task={t} active={activeId === t.id} onError={onError} />
+        <TaskRow key={t.id} task={t} active={activeId === t.id} />
       ))}
       {!closed && hidden > 0 && (
         <button
@@ -418,7 +410,7 @@ function ProjectGroup({
   );
 }
 
-function TaskRow({ task, active, muted, onError }: { task: Task; active: boolean; muted?: boolean; onError(message: string): void }) {
+function TaskRow({ task, active, muted }: { task: Task; active: boolean; muted?: boolean }) {
   return (
     <div className={`group flex h-8 items-center rounded-md pr-1 transition-colors hover:bg-hover ${active ? "bg-hover" : ""}`}>
       <button onClick={() => navigate(`/t/${task.id}`)} className="flex h-full min-w-0 flex-1 items-center gap-2.5 pl-2 text-left">
@@ -427,7 +419,7 @@ function TaskRow({ task, active, muted, onError }: { task: Task; active: boolean
         </span>
         <span className={`min-w-0 flex-1 truncate text-sm ${active ? "font-medium text-fg" : muted ? "text-subtle" : "text-muted group-hover:text-fg"}`}>{task.title}</span>
       </button>
-      <TaskMenu task={task} reveal onError={onError} />
+      <TaskMenu task={task} reveal />
     </div>
   );
 }

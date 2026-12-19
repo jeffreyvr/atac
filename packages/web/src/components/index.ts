@@ -1,4 +1,5 @@
 export { Alert, errorMessage } from "./Alert.tsx";
+export { flash, Flashes } from "./Flash.tsx";
 export { StatusBadge, StatusDot } from "./Badge.tsx";
 export { Dialog } from "./Dialog.tsx";
 export { Switch } from "./Switch.tsx";

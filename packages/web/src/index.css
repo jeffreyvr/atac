@@ -192,6 +192,13 @@ body {
   padding-top: env(safe-area-inset-top);
 }
 
+@keyframes flash-in {
+  from { opacity: 0; transform: translateY(-0.5rem); }
+}
+@media (prefers-reduced-motion: reduce) {
+  @keyframes flash-in { from { opacity: 0; } }
+}
+
 .peak-loader-run {
   stroke-dasharray: 0.4 0.6;
   animation: peak-climb 1.1s linear infinite;

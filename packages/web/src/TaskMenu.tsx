@@ -2,17 +2,17 @@ import type { Task } from "@atac/shared";
 import { Archive, ArchiveRestore, Ellipsis, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api } from "./api.ts";
-import { errorMessage, IconButton, Menu, MenuItem, MenuSeparator } from "./components/index.ts";
+import { errorMessage, flash, IconButton, Menu, MenuItem, MenuSeparator } from "./components/index.ts";
 import { navigate } from "./router.ts";
 
-export function TaskMenu({ task, reveal, className = "", onError }: { task: Task; reveal?: boolean; className?: string; onError(message: string): void }) {
+export function TaskMenu({ task, reveal, className = "" }: { task: Task; reveal?: boolean; className?: string }) {
   const [confirming, setConfirming] = useState(false);
 
   async function act(fn: () => Promise<unknown>) {
     try {
       await fn();
     } catch (e) {
-      onError(errorMessage(e));
+      flash(errorMessage(e));
     }
   }
 

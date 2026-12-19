@@ -1,9 +1,9 @@
 import { CircleAlert, CircleCheck, Info, TriangleAlert, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
-type Tone = "danger" | "warning" | "info" | "success";
+export type Tone = "danger" | "warning" | "info" | "success";
 
-const tones: Record<Tone, { icon: LucideIcon; className: string }> = {
+export const tones: Record<Tone, { icon: LucideIcon; className: string }> = {
   danger: { icon: CircleAlert, className: "bg-danger/10 text-danger" },
   warning: { icon: TriangleAlert, className: "bg-warning/10 text-warning" },
   info: { icon: Info, className: "bg-hover text-muted" },

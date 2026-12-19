@@ -91,7 +91,6 @@ export function TaskView({ task, tab, app }: { task: Task; tab: TaskTab; app: Ap
   const prependOlder = (page: HistoryPage, from: number) =>
     setFeed((f) => (f.taskId === task.id && f.before === from ? { ...f, events: [...page.events, ...f.events], before: page.before } : f));
 
-  const [menuError, setMenuError] = useState("");
   const keys = useBindings();
 
   const [previewMountedFor, setPreviewMountedFor] = useState<string | null>(null);
@@ -138,18 +137,13 @@ export function TaskView({ task, tab, app }: { task: Task; tab: TaskTab; app: Ap
               {...(value === "feed" && {
                 className: "max-w-64 flex-1 sm:flex-none",
                 lead: <StatusDot status={task.status} />,
-                trailing: <TaskMenu task={task} className="size-6" onError={setMenuError} />,
+                trailing: <TaskMenu task={task} className="size-6" />,
               })}
             />
           ))}
         </Tabs>
       </header>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden border-t border-border bg-bg lg:mr-2 lg:rounded-t-lg lg:border-x lg:group-data-[collapsed]/main:ml-2">
-      {menuError && (
-        <div className="px-3 pt-2 sm:px-5">
-          <Alert>{menuError}</Alert>
-        </div>
-      )}
       {tab === "feed" ? (
         <Feed task={task} events={events} before={feed.taskId === task.id ? feed.before : null} onOlder={prependOlder} loading={loading} app={app} />
       ) : tab === "review" ? (
