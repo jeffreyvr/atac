@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-export type Action = "search" | "find" | "newThread" | "settings" | "sidebar" | "tabFeed" | "tabReview" | "tabPreview" | "tabFiles" | "tabTerminal";
+export type Action = "search" | "find" | "newThread" | "settings" | "sidebar" | "tabFeed" | "tabReview" | "tabPreview" | "tabFiles" | "tabTerminal" | "findFile";
 
 export type Combo = string;
 
@@ -18,6 +18,7 @@ export const actions: { id: Action; label: string; description: string; default:
   { id: "tabPreview", label: "Thread: preview", description: "In a thread, show its running app.", default: "Mod+Alt+3" },
   { id: "tabFiles", label: "Thread: files", description: "In a thread, browse its worktree.", default: "Mod+Alt+4" },
   { id: "tabTerminal", label: "Thread: terminal", description: "In a thread, open its terminal.", default: "Mod+Alt+5" },
+  { id: "findFile", label: "Thread: find a file", description: "In a thread, search its files by name and open one.", default: "Mod+P" },
 ];
 
 export const TAB_FOR_ACTION = { tabFeed: "feed", tabReview: "review", tabPreview: "preview", tabFiles: "files", tabTerminal: "terminal" } as const;

@@ -3,6 +3,7 @@ import { memo, useCallback, useMemo, type MouseEvent } from "react";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { rawFileUrl } from "../api.ts";
+import { filesHref, LOCATION_SUFFIX, splitLocation } from "../fileRef.ts";
 import { navigate } from "../router.ts";
 
 const linkClass = "text-accent underline decoration-accent/40 underline-offset-2 hover:decoration-accent";
@@ -36,25 +37,26 @@ const components: Components = {
   td: (props) => <td className="border-b border-border px-3 py-2 align-top [tr:last-child>&]:border-b-0" {...props} />,
 };
 
-const isFilePath = (url: string) => url.startsWith("file://") || (!/^[a-z][a-z0-9+.-]*:/i.test(url) && !url.startsWith("#") && !url.startsWith("//"));
+const URL_SCHEME_NOT_LINE_NUMBER = /^[a-z][a-z0-9+.-]*:(?!\d)/i;
+const isFilePath = (url: string) => url.startsWith("file://") || (!URL_SCHEME_NOT_LINE_NUMBER.test(url) && !url.startsWith("#") && !url.startsWith("//"));
 
 const CODE_EXT =
   "ts|tsx|js|jsx|mjs|cjs|json|md|mdx|css|scss|html|vue|svelte|astro|php|blade|py|rb|go|rs|java|kt|swift|c|h|cc|cpp|cs|sh|bash|zsh|yml|yaml|toml|ini|env|sql|prisma|graphql|xml|txt|lock|dockerfile";
-const FILE_REF = new RegExp(`^(?:\\.{0,2}/)?[\\w@~.\\-/]*?[\\w\\-]+\\.(?:${CODE_EXT})(?::(\\d+))?(?::\\d+)?$`, "i");
+const FILE_REF = new RegExp(String.raw`^(?:\.{0,2}/)?[\w@~.\-/]*?[\w\-]+\.(?:${CODE_EXT})${LOCATION_SUFFIX}$`, "i");
 
 type TaskRef = Pick<Task, "id" | "worktree">;
 
-function fileTabUrl(task: TaskRef, raw: string, line?: number): string | null {
-  let path = raw.replace(/^file:\/\//, "").replace(/[?#].*$/, "");
+function fileTabUrl(task: TaskRef, raw: string): string | null {
+  let target = raw.replace(/^file:\/\//, "");
   try {
-    path = decodeURIComponent(path);
+    target = decodeURIComponent(target);
   } catch {}
-  const m = path.match(/^(.*?):(\d+)(?::\d+)?$/);
-  if (m) [path, line] = [m[1]!, Number(m[2])];
+  const ref = splitLocation(target);
+  let path = ref.path.replace(/[?#].*$/, "");
   if (path.startsWith(task.worktree + "/")) path = path.slice(task.worktree.length + 1);
   path = path.replace(/^\.\//, "");
   if (!path || path.startsWith("/") || path.split("/").includes("..")) return null;
-  return `/t/${task.id}/files?path=${encodeURIComponent(path)}${line ? `&line=${line}` : ""}`;
+  return filesHref(task.id, { ...ref, path });
 }
 
 function openInApp(e: MouseEvent<HTMLElement>, href: string) {

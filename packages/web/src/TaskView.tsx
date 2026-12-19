@@ -65,7 +65,8 @@ import {
 import { PreviewPanel } from "./PreviewPanel.tsx";
 import { TaskMenu } from "./TaskMenu.tsx";
 import { FilesPanel, filesUrl } from "./FilesPanel.tsx";
-import { actionFor, formatCombo, useBindings, type Action } from "./keybindings.ts";
+import { FileFinder } from "./FileFinder.tsx";
+import { actionFor, formatCombo, isMac, useBindings, type Action } from "./keybindings.ts";
 import { navigate, type TaskTab } from "./router.ts";
 
 const TAB_SHORTCUT: Record<TaskTab, Action> = { feed: "tabFeed", review: "tabReview", preview: "tabPreview", files: "tabFiles", terminal: "tabTerminal" };
@@ -93,6 +94,19 @@ export function TaskView({ task, tab, app }: { task: Task; tab: TaskTab; app: Ap
     setFeed((f) => (f.taskId === task.id && f.before === from ? { ...f, events: [...page.events, ...f.events], before: page.before } : f));
 
   const keys = useBindings();
+  const [findingFile, setFindingFile] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      // Off a Mac this is a Ctrl key, which the terminal needs (Ctrl+P is the previous command).
+      if (!isMac && (e.target as HTMLElement).closest?.(".xterm")) return;
+      if (actionFor(e) !== "findFile") return;
+      e.preventDefault();
+      setFindingFile(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  useEffect(() => setFindingFile(false), [task.id]);
 
   const [find, setFind] = useState<{ taskId: string; requests: number } | null>(null);
   const openFind = () => {
@@ -175,7 +189,7 @@ export function TaskView({ task, tab, app }: { task: Task; tab: TaskTab; app: Ap
       ) : tab === "review" ? (
         <Review task={task} events={events} reload={app.reload} />
       ) : tab === "files" ? (
-        <FilesPanel task={task} />
+        <FilesPanel task={task} onFind={() => setFindingFile(true)} findShortcut={keys.findFile ? formatCombo(keys.findFile) : undefined} />
       ) : tab === "terminal" ? (
         <TerminalPanel task={task} />
       ) : null}
@@ -185,6 +199,7 @@ export function TaskView({ task, tab, app }: { task: Task; tab: TaskTab; app: Ap
         </div>
       )}
       </div>
+      {findingFile && <FileFinder taskId={task.id} onClose={() => setFindingFile(false)} />}
     </div>
   );
 }

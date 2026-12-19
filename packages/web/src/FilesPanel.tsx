@@ -1,14 +1,15 @@
 import type { Task } from "@atac/shared";
-import { ArrowLeft, Binary, ChevronRight, Ellipsis, File, FileCode, FilePlus, Pencil, Trash2, Folder, FolderOpen, FolderTree, RefreshCw, Save, TriangleAlert } from "lucide-react";
+import { ArrowLeft, Binary, ChevronRight, Ellipsis, File, FileCode, FilePlus, Pencil, Trash2, Folder, FolderOpen, FolderTree, RefreshCw, Save, Search, TriangleAlert } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { deletePath, listFiles, movePath, readFileContent, saveFileContent, type FileChange, type FileContent, type FileEntry, type SaveConflict } from "./api.ts";
 import { Alert, Button, CodeEditor, errorMessage, IconButton, Input, Menu, MenuItem, MenuSeparator, Loader } from "./components/index.ts";
+import { readLineParam, type Lines } from "./fileRef.ts";
 import { navigate } from "./router.ts";
 
 type FolderState = { entries: FileEntry[] } | { error: string } | "loading";
 
 const readPath = () => new URLSearchParams(location.search).get("path") ?? "";
-const readLine = () => Number(new URLSearchParams(location.search).get("line")) || undefined;
+const readLine = () => readLineParam(new URLSearchParams(location.search).get("line"));
 
 const lastPath = new Map<string, string>();
 
@@ -24,19 +25,24 @@ addEventListener("popstate", (e) => {
   if (onHistory && !onHistory()) e.stopImmediatePropagation();
 });
 
-function useOpenPath(taskId: string, dirty: RefObject<boolean>): [string, (path: string) => void] {
+function useOpenPath(taskId: string, dirty: RefObject<boolean>): [string, Lines | undefined, (path: string) => void] {
   const [path, setPath] = useState(readPath);
+  const [lines, setLines] = useState(readLine);
   const here = useRef(location.href);
+  const pathNow = useRef(path);
+  pathNow.current = path;
   useEffect(() => void lastPath.set(taskId, path), [taskId, path]);
   useEffect(() => {
     onHistory = () => {
       if (location.href === here.current) return true;
-      if (dirty.current && !confirm(LEAVE)) {
+      const leavingFile = readPath() !== pathNow.current;
+      if (dirty.current && leavingFile && !confirm(LEAVE)) {
         history.pushState(null, "", here.current);
         return false;
       }
       here.current = location.href;
       setPath(readPath());
+      setLines(readLine());
       return true;
     };
     const onUnload = (e: BeforeUnloadEvent) => {
@@ -57,7 +63,7 @@ function useOpenPath(taskId: string, dirty: RefObject<boolean>): [string, (path:
     },
     [taskId, dirty],
   );
-  return [path, open];
+  return [path, lines, open];
 }
 
 const saveKey = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘S" : "Ctrl+S";
@@ -71,9 +77,9 @@ function formatSize(bytes: number) {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
-export function FilesPanel({ task }: { task: Task }) {
+export function FilesPanel({ task, onFind, findShortcut }: { task: Task; onFind(): void; findShortcut?: string }) {
   const dirty = useRef(false);
-  const [openPath, open] = useOpenPath(task.id, dirty);
+  const [openPath, lines, open] = useOpenPath(task.id, dirty);
   const setDirty = useCallback((d: boolean) => void (dirty.current = d), []);
   const [folders, setFolders] = useState<Map<string, FolderState>>(new Map());
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(ancestors(readPath())));
@@ -148,6 +154,7 @@ export function FilesPanel({ task }: { task: Task }) {
       <aside className={`min-h-0 w-full flex-col md:flex md:w-72 md:shrink-0 lg:w-80 ${openPath ? "hidden" : "flex"}`}>
         <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border pr-2 pl-4">
           <span className="min-w-0 flex-1 truncate text-xs font-medium text-subtle">{task.branch}</span>
+          <IconButton icon={Search} label={findShortcut ? `Find a file (${findShortcut})` : "Find a file"} size="sm" onClick={onFind} />
           <IconButton icon={FilePlus} label="New file" size="sm" onClick={() => setCreating((c) => !c)} />
           <IconButton
             icon={RefreshCw}
@@ -205,6 +212,7 @@ export function FilesPanel({ task }: { task: Task }) {
             key={openPath}
             task={task}
             path={openPath}
+            lines={lines}
             refresh={`${task.updatedAt}:${fileTick}`}
             onBack={() => open("")}
             onDirty={setDirty}
@@ -324,8 +332,8 @@ function NoFile() {
   );
 }
 
-function Editor(props: { task: Task; path: string; refresh: string; onBack(): void; onDirty(dirty: boolean): void; onSaved(): void }) {
-  const { task, path, refresh, onBack, onDirty, onSaved } = props;
+function Editor(props: { task: Task; path: string; lines?: Lines; refresh: string; onBack(): void; onDirty(dirty: boolean): void; onSaved(): void }) {
+  const { task, path, lines, refresh, onBack, onDirty, onSaved } = props;
   const [file, setFile] = useState<FileContent | null>(null);
   const [generation, setGeneration] = useState(0);
   const [error, setError] = useState("");
@@ -442,7 +450,7 @@ function Editor(props: { task: Task; path: string; refresh: string; onBack(): vo
             <Loader className="size-4" /> Loading
           </div>
         ) : file.kind === "text" ? (
-          <CodeEditor key={generation} path={file.path} content={file.content} line={readLine()} onChange={setText} onSave={() => void (dirtyRef.current && save())} />
+          <CodeEditor key={generation} path={file.path} content={file.content} line={lines?.line} end={lines?.end} onChange={setText} onSave={() => void (dirtyRef.current && save())} />
         ) : (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-sm text-subtle">
             <Binary className="size-6" />

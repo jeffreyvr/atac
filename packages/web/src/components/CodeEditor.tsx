@@ -2,8 +2,8 @@ import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirro
 import { bracketMatching, defaultHighlightStyle, HighlightStyle, indentOnInput, LanguageDescription, syntaxHighlighting } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { highlightSelectionMatches, search, searchKeymap } from "@codemirror/search";
-import { Compartment, EditorState } from "@codemirror/state";
-import { EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers } from "@codemirror/view";
+import { Compartment, EditorState, StateEffect, StateField, type Range } from "@codemirror/state";
+import { Decoration, EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers } from "@codemirror/view";
 import { useEffect, useRef } from "react";
 
 const tokenColors: Record<string, { color?: string; fontStyle?: string }> = {
@@ -42,6 +42,7 @@ const theme = EditorView.theme({
   ".cm-gutters": { backgroundColor: "var(--bg)", color: "var(--subtle)", border: "none", borderRight: "1px solid var(--border)" },
   ".cm-lineNumbers .cm-gutterElement": { padding: "0 12px 0 16px", minWidth: "3ch" },
   ".cm-activeLine": { backgroundColor: "color-mix(in oklab, var(--hover) 45%, transparent)" },
+  ".cm-referenced": { backgroundColor: "color-mix(in oklab, var(--accent) 14%, transparent)", boxShadow: "inset 2px 0 0 var(--accent)" },
   ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--muted)" },
   ".cm-selectionBackground, ::selection": { backgroundColor: "color-mix(in oklab, var(--accent) 30%, transparent)" },
   ".cm-selectionMatch": { backgroundColor: "color-mix(in oklab, var(--accent) 15%, transparent)" },
@@ -82,13 +83,45 @@ const theme = EditorView.theme({
   ".cm-button:active": { backgroundImage: "none", backgroundColor: "var(--border-strong)" },
 });
 
+const markLines = StateEffect.define<{ line: number; end: number } | null>();
+const referencedLine = Decoration.line({ class: "cm-referenced" });
+
+const referenced = StateField.define({
+  create: () => Decoration.none,
+  update(marks, tr) {
+    for (const e of tr.effects) {
+      if (!e.is(markLines)) continue;
+      if (!e.value) return Decoration.none;
+      const ranges: Range<Decoration>[] = [];
+      for (let n = e.value.line; n <= e.value.end; n++) ranges.push(referencedLine.range(tr.state.doc.line(n).from));
+      return Decoration.set(ranges);
+    }
+    return marks.map(tr.changes);
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
+function reveal(v: EditorView, line?: number, end?: number) {
+  const lines = v.state.doc.lines;
+  if (!line || line > lines) return void v.dispatch({ effects: markLines.of(null) });
+  const last = Math.min(end ?? line, lines);
+  const from = v.state.doc.line(line).from;
+  v.dispatch({
+    selection: { anchor: from },
+    effects: [markLines.of({ line, end: last }), EditorView.scrollIntoView(from, { y: last > line + 3 ? "start" : "center", yMargin: 48 })],
+  });
+}
+
 const lineSeparatorOf = (content: string) => (content.includes("\r\n") ? "\r\n" : content.includes("\r") ? "\r" : undefined);
 
-export function CodeEditor({ path, content, line, onChange, onSave }: { path: string; content: string; line?: number; onChange(value: string): void; onSave(): void }) {
+export function CodeEditor(props: { path: string; content: string; line?: number; end?: number; onChange(value: string): void; onSave(): void }) {
+  const { path, content, line, end, onChange, onSave } = props;
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const callbacks = useRef({ onChange, onSave });
   callbacks.current = { onChange, onSave };
+  const target = useRef({ line, end });
+  target.current = { line, end };
 
   useEffect(() => {
     view.current = new EditorView({ parent: host.current! });
@@ -105,6 +138,7 @@ export function CodeEditor({ path, content, line, onChange, onSave }: { path: st
         extensions: [
           separator ? EditorState.lineSeparator.of(separator) : [],
           lineNumbers(),
+          referenced,
           highlightActiveLineGutter(),
           highlightSpecialChars(),
           history(),
@@ -131,10 +165,7 @@ export function CodeEditor({ path, content, line, onChange, onSave }: { path: st
       }),
     );
     v.scrollDOM.scrollTo(0, 0);
-    if (line && line <= v.state.doc.lines) {
-      const at = v.state.doc.line(line).from;
-      v.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: "center" }) });
-    }
+    reveal(v, target.current.line, target.current.end);
     let cancelled = false;
     const desc = LanguageDescription.matchFilename(languages, path.split("/").pop() ?? path);
     desc?.load().then((support) => {
@@ -144,6 +175,13 @@ export function CodeEditor({ path, content, line, onChange, onSave }: { path: st
       cancelled = true;
     };
   }, [path, content]);
+
+  const shown = useRef(target.current);
+  useEffect(() => {
+    if (shown.current.line === line && shown.current.end === end) return;
+    shown.current = { line, end };
+    reveal(view.current!, line, end);
+  }, [line, end]);
 
   return <div ref={host} className="h-full min-h-0 text-base md:text-[13px]" />;
 }

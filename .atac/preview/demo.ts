@@ -102,7 +102,9 @@ addToTested({
 say("One test failed: the form redirected instead of answering 422. I fixed the response and ran them again.");
 addToTested({ type: "test_run", runId: "demo2", status: "running", command: phpunit, isolated: true });
 addToTested({ type: "test_run", runId: "demo2", status: "passed", command: phpunit, isolated: true, exitCode: 0, durationMs: 46_900, output: "PHPUnit 11.5.2\n\n..........\n\nOK (10 tests, 25 assertions)\n" });
-say("All 10 tests pass now.");
+mkdirSync(join(tested.worktree, "routes"), { recursive: true });
+writeFileSync(join(tested.worktree, "routes/web.php"), Array.from({ length: 60 }, (_, i) => `Route::get('/page-${i + 1}', [PageController::class, 'show']);\n`).join(""));
+say("All 10 tests pass now. The check is in `signup.ts:1`, and the signup routes are `routes/web.php:34-36`.");
 addToTested({ type: "stop", stopReason: "end_turn" });
 
 // A thread as long as the longest real ones (about 2,000 events, megabytes of tool output) to try history paging on.

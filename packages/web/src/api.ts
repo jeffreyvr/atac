@@ -137,6 +137,7 @@ export type FileContent =
 
 export const listFiles = (taskId: string, path = "") =>
   request<{ path: string; entries: FileEntry[] }>("GET", `/api/tasks/${taskId}/files/tree?path=${encodeURIComponent(path)}`);
+export const listAllFiles = (taskId: string) => request<{ files: string[]; truncated: boolean }>("GET", `/api/tasks/${taskId}/files/list`);
 export const readFileContent = (taskId: string, path: string) =>
   request<FileContent>("GET", `/api/tasks/${taskId}/files/content?path=${encodeURIComponent(path)}`);
 

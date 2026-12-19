@@ -28,6 +28,7 @@ export async function handleFiles(req: Request, url: URL, worktree: string, rest
   const rel = url.searchParams.get("path") ?? "";
   if (req.method === "GET" && rest === "/tree") return json(await listDir(worktree, rel, baseRef));
   if (req.method === "GET" && rest === "/content") return json(await readFile(worktree, rel, baseRef));
+  if (req.method === "GET" && rest === "/list") return json(await listAll(worktree));
   if (req.method === "GET" && rest === "/raw") return serveRaw(worktree, rel);
   if (req.method === "PUT" && rest === "/content") {
     const body = (await req.json().catch(() => null)) as { content?: unknown; baseVersion?: unknown } | null;
@@ -223,6 +224,19 @@ async function listDir(worktree: string, rel: string, baseRef?: string): Promise
   }
   entries.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }) : a.type === "dir" ? -1 : 1));
   return { path: dir, entries };
+}
+
+const MAX_LISTED_FILES = 50_000;
+
+async function listAll(worktree: string): Promise<{ files: string[]; truncated: boolean }> {
+  const [listed, deleted] = await Promise.all([
+    git(worktree, ["ls-files", "--cached", "--others", "--exclude-standard", "--deduplicate", "-z"]),
+    git(worktree, ["ls-files", "--deleted", "-z"]),
+  ]);
+  const gone = new Set(deleted.split("\0"));
+  const files = listed.split("\0").filter((p) => p && !gone.has(p));
+  files.sort();
+  return { files: files.slice(0, MAX_LISTED_FILES), truncated: files.length > MAX_LISTED_FILES };
 }
 
 async function readFile(worktree: string, rel: string, baseRef?: string): Promise<FileContent> {

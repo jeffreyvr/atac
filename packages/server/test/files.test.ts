@@ -83,6 +83,31 @@ test("lists folders first, hides .git, and gives sizes", async () => {
   expect(nested.entries[0].path).toBe("src/lib");
 });
 
+test("lists every file for the finder, with new files and without ignored or deleted ones", async () => {
+  const worktree = (await call("GET", `/api/tasks/${taskId}`)).body.worktree as string;
+  writeFileSync(join(worktree, ".gitignore"), "ignored/\n");
+  mkdirSync(join(worktree, "ignored"), { recursive: true });
+  writeFileSync(join(worktree, "ignored/skip.ts"), "");
+  writeFileSync(join(worktree, "src/new.ts"), "");
+  rmSync(join(worktree, "big.txt"));
+  try {
+    const { status, body } = await call("GET", `/api/tasks/${taskId}/files/list`);
+    expect(status).toBe(200);
+    expect(body.truncated).toBe(false);
+    expect(body.files).toContain("src/lib/util.ts");
+    expect(body.files).toContain("src/new.ts");
+    expect(body.files).toContain(".gitignore");
+    expect(body.files).not.toContain("ignored/skip.ts");
+    expect(body.files).not.toContain("big.txt");
+    expect(body.files).toEqual([...body.files].sort());
+  } finally {
+    rmSync(join(worktree, ".gitignore"));
+    rmSync(join(worktree, "ignored"), { recursive: true });
+    rmSync(join(worktree, "src/new.ts"));
+    await git(worktree, ["checkout", "--", "big.txt"]);
+  }
+});
+
 test("reads text files and flags binary and large ones without sending them", async () => {
   expect((await content("src/lib/util.ts")).body).toMatchObject({ kind: "text", content: "export const y = 2;\n", path: "src/lib/util.ts" });
   expect((await content("inside.ts")).body).toMatchObject({ kind: "text", content: "export const x = 1;\n" });

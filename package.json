@@ -11,7 +11,7 @@
     "build": "bun run --filter '@atac/web' build",
     "start": "bun packages/server/src/index.ts serve",
     "pair": "bun packages/server/src/index.ts pair",
-    "test": "bun test packages/server",
+    "test": "bun test packages/server packages/web",
     "typecheck": "bun run --filter '*' typecheck"
   }
 }
