@@ -1,11 +1,21 @@
 import type { Task } from "@atac/shared";
-import { Archive, ArchiveRestore, Ellipsis, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, Ellipsis, Search, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { api } from "./api.ts";
 import { errorMessage, flash, IconButton, Menu, MenuItem, MenuSeparator } from "./components/index.ts";
 import { navigate } from "./router.ts";
 
-export function TaskMenu({ task, reveal, className = "" }: { task: Task; reveal?: boolean; className?: string }) {
+export function TaskMenu({
+  task,
+  reveal,
+  className = "",
+  onFind,
+}: {
+  task: Task;
+  reveal?: boolean;
+  className?: string;
+  onFind?(): void;
+}) {
   const [confirming, setConfirming] = useState(false);
 
   async function act(fn: () => Promise<unknown>) {
@@ -33,6 +43,17 @@ export function TaskMenu({ task, reveal, className = "" }: { task: Task; reveal?
     >
       {(close) => (
         <>
+          {onFind && (
+            <MenuItem
+              icon={<Search className="size-4" />}
+              onClick={() => {
+                close();
+                onFind();
+              }}
+            >
+              Find in thread
+            </MenuItem>
+          )}
           <MenuItem
             icon={task.archived ? <ArchiveRestore className="size-4" /> : <Archive className="size-4" />}
             onClick={() => {

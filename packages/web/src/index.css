@@ -158,6 +158,20 @@ body {
   background: color-mix(in oklab, var(--accent) 30%, transparent);
 }
 
+/* Tailwind wraps color-mix in an @supports fallback; nested inside ::highlight, Chrome keeps only the opaque fallback. On :root it works. */
+:root {
+  --find-match: color-mix(in oklab, var(--accent) 30%, transparent);
+}
+
+::highlight(find) {
+  background-color: var(--find-match);
+}
+
+::highlight(find-current) {
+  background-color: var(--accent);
+  color: var(--accent-fg);
+}
+
 .safe-bottom {
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }

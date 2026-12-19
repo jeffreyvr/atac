@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 
-export type Action = "search" | "newThread" | "settings" | "sidebar" | "tabFeed" | "tabReview" | "tabPreview" | "tabFiles" | "tabTerminal";
+export type Action = "search" | "find" | "newThread" | "settings" | "sidebar" | "tabFeed" | "tabReview" | "tabPreview" | "tabFiles" | "tabTerminal";
 
 export type Combo = string;
 
@@ -8,6 +8,7 @@ export const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
 
 export const actions: { id: Action; label: string; description: string; default: Combo }[] = [
   { id: "search", label: "Search threads", description: "Find a thread by title or project.", default: "Mod+K" },
+  { id: "find", label: "Find in thread", description: "In a thread's chat, search its messages.", default: "Mod+F" },
   { id: "newThread", label: "New thread", description: "Go to the start screen with the cursor in the prompt.", default: "Mod+Alt+N" },
   { id: "settings", label: "Open settings", description: "This window.", default: "Mod+I" },
   { id: "sidebar", label: "Toggle sidebar", description: "Hide or show the thread list.", default: "Mod+B" },

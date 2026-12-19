@@ -38,6 +38,7 @@ import {
   confetti,
   Composer,
   FileDrop,
+  FindBar,
   CopyButton,
   errorMessage,
   IconButton,
@@ -64,7 +65,7 @@ import {
 import { PreviewPanel } from "./PreviewPanel.tsx";
 import { TaskMenu } from "./TaskMenu.tsx";
 import { FilesPanel, filesUrl } from "./FilesPanel.tsx";
-import { formatCombo, useBindings, type Action } from "./keybindings.ts";
+import { actionFor, formatCombo, useBindings, type Action } from "./keybindings.ts";
 import { navigate, type TaskTab } from "./router.ts";
 
 const TAB_SHORTCUT: Record<TaskTab, Action> = { feed: "tabFeed", review: "tabReview", preview: "tabPreview", files: "tabFiles", terminal: "tabTerminal" };
@@ -92,6 +93,22 @@ export function TaskView({ task, tab, app }: { task: Task; tab: TaskTab; app: Ap
     setFeed((f) => (f.taskId === task.id && f.before === from ? { ...f, events: [...page.events, ...f.events], before: page.before } : f));
 
   const keys = useBindings();
+
+  const [find, setFind] = useState<{ taskId: string; requests: number } | null>(null);
+  const openFind = () => {
+    setFind((f) => ({ taskId: task.id, requests: (f?.requests ?? 0) + 1 }));
+    if (tab !== "feed") navigate(`/t/${task.id}`, true);
+  };
+  useEffect(() => {
+    if (tab !== "feed") return;
+    const onKey = (e: KeyboardEvent) => {
+      if (actionFor(e) !== "find") return;
+      e.preventDefault();
+      setFind((f) => ({ taskId: task.id, requests: (f?.requests ?? 0) + 1 }));
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [tab, task.id]);
 
   const [previewMountedFor, setPreviewMountedFor] = useState<string | null>(null);
   useEffect(() => {
@@ -137,7 +154,7 @@ export function TaskView({ task, tab, app }: { task: Task; tab: TaskTab; app: Ap
               {...(value === "feed" && {
                 className: "max-w-64 flex-1 sm:flex-none",
                 lead: <StatusDot status={task.status} />,
-                trailing: <TaskMenu task={task} className="size-6" />,
+                trailing: <TaskMenu task={task} className="size-6" onFind={openFind} />,
               })}
             />
           ))}
@@ -145,7 +162,16 @@ export function TaskView({ task, tab, app }: { task: Task; tab: TaskTab; app: Ap
       </header>
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden border-t border-border bg-bg lg:mr-2 lg:rounded-t-lg lg:border-x lg:group-data-[collapsed]/main:ml-2">
       {tab === "feed" ? (
-        <Feed task={task} events={events} before={feed.taskId === task.id ? feed.before : null} onOlder={prependOlder} loading={loading} app={app} />
+        <Feed
+          task={task}
+          events={events}
+          before={feed.taskId === task.id ? feed.before : null}
+          onOlder={prependOlder}
+          loading={loading}
+          app={app}
+          findRequests={find?.taskId === task.id ? find.requests : null}
+          onCloseFind={() => setFind(null)}
+        />
       ) : tab === "review" ? (
         <Review task={task} events={events} reload={app.reload} />
       ) : tab === "files" ? (
@@ -496,9 +522,11 @@ type FeedProps = {
   onOlder(page: HistoryPage, from: number): void;
   loading: boolean;
   app: AppData;
+  findRequests: number | null;
+  onCloseFind(): void;
 };
 
-function Feed({ task, events, before, onOlder, loading, app }: FeedProps) {
+function Feed({ task, events, before, onOlder, loading, app, findRequests, onCloseFind }: FeedProps) {
   const agent = app.agents.find((a) => a.id === task.agentId);
   const items = useMemo(() => toFeed(events, task.id), [events, task.id]);
   const context = useMemo(() => {
@@ -685,6 +713,7 @@ function Feed({ task, events, before, onOlder, loading, app }: FeedProps) {
   return (
     <FileDrop label="Drop to attach" disabled={closed || sending} onFiles={attachments.add} className="flex min-h-0 flex-1 flex-col">
         {lightbox}
+        {findRequests !== null && <FindBar root={scroller} requestCount={findRequests} onClose={onCloseFind} />}
         <div ref={scroller} onClick={openImage} className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto max-w-3xl space-y-4 px-4 py-6 sm:px-6">
             {loading && !items.length && (

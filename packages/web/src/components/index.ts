@@ -18,6 +18,7 @@ export { SegmentedControl, type Segment } from "./SegmentedControl.tsx";
 export { Tab, Tabs } from "./Tabs.tsx";
 export { StepSlider } from "./StepSlider.tsx";
 export { CopyButton, copyText } from "./CopyButton.tsx";
+export { FindBar } from "./FindBar.tsx";
 export { AgentOptions, COMPOSER_OPTIONS } from "./AgentOptions.tsx";
 export { AgentLogo } from "./AgentLogo.tsx";
 export { AgentOptionsMenu } from "./AgentOptionsMenu.tsx";
