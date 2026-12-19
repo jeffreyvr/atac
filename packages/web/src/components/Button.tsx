@@ -2,7 +2,7 @@ import type { ButtonHTMLAttributes, ComponentType } from "react";
 
 export type Icon = ComponentType<{ className?: string; strokeWidth?: number }>;
 
-export type ButtonVariant = "primary" | "secondary" | "outline" | "ghost" | "danger";
+export type ButtonVariant = "primary" | "secondary" | "outline" | "ghost" | "bare" | "danger";
 export type ButtonSize = "sm" | "md";
 
 const variants: Record<ButtonVariant, string> = {
@@ -10,6 +10,7 @@ const variants: Record<ButtonVariant, string> = {
   secondary: "bg-hover text-fg hover:bg-border-strong",
   outline: "border border-border bg-elevated text-fg shadow-xs hover:bg-hover",
   ghost: "text-muted hover:bg-hover hover:text-fg",
+  bare: "text-muted hover:text-fg",
   danger: "text-danger hover:bg-danger/10",
 };
 
@@ -49,7 +50,7 @@ export function IconButton({
       {...props}
       aria-label={label}
       title={label}
-      className={`inline-flex shrink-0 items-center justify-center rounded-md transition-[color,background-color,box-shadow] outline-none focus-visible:border-border-strong focus-visible:ring-[3px] focus-visible:ring-accent/25 disabled:pointer-events-none disabled:opacity-40 ${variants[variant]} ${size === "sm" ? "size-8" : "size-9"} ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center rounded-md transition-[color,background-color,box-shadow] outline-none focus-visible:border-border-strong focus-visible:ring-[3px] focus-visible:ring-accent/25 disabled:pointer-events-none disabled:opacity-40 ${variants[variant]} ${variant === "bare" ? "" : size === "sm" ? "size-8" : "size-9"} ${className}`}
     >
       <Icon className={size === "sm" ? "size-4" : "size-[18px]"} strokeWidth={2} />
     </button>

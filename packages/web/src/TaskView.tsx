@@ -144,7 +144,7 @@ export function TaskView({ task, tab, app }: { task: Task; tab: TaskTab; app: Ap
     <div className="flex min-h-0 flex-1 flex-col">
       <header
         data-tauri-drag-region
-        className="flex items-end gap-1 px-2 pt-1.5 lg:group-data-[collapsed]/main:pl-20 titlebar:max-lg:pl-20 titlebar:lg:group-data-[collapsed]/main:pl-38"
+        className="flex items-end gap-1 px-2 pt-1.5 lg:group-data-[collapsed]/main:pl-28 titlebar:max-lg:pl-20 titlebar:lg:group-data-[collapsed]/main:pl-44"
       >
         <IconButton icon={ArrowLeft} label="Back" size="sm" className="mb-0.5 lg:hidden" onClick={() => navigate("/")} />
         <Tabs className="flex-1">
@@ -529,6 +529,8 @@ function AtacPrompt({ label, text }: { label: string; text: string }) {
   );
 }
 
+const scrolledUpTo = new Map<string, number>();
+
 type FeedProps = {
   task: Task;
   events: TaskEvent[];
@@ -570,10 +572,28 @@ function Feed({ task, events, before, onOlder, loading, app, findRequests, onClo
   const { onClick: openImage, lightbox } = useLightbox();
   const closed = task.status === "merged" || task.status === "discarded";
 
-  const lastSeq = events.at(-1)?.seq;
+  const pinned = useRef(true);
+  const scrollToBottom = () => bottom.current?.scrollIntoView({ block: "end" });
+  useLayoutEffect(() => {
+    const top = scrolledUpTo.get(task.id);
+    scrolledUpTo.delete(task.id);
+    if (top !== undefined && events.length && scroller.current) scroller.current.scrollTop = top;
+    else scrollToBottom();
+  }, []);
+
+  const last = events.at(-1);
+  const followedSeq = useRef(last?.seq);
   useEffect(() => {
-    bottom.current?.scrollIntoView({ block: "end" });
-  }, [lastSeq, task.queued.length]);
+    if (last?.seq === followedSeq.current) return;
+    followedSeq.current = last?.seq;
+    if (pinned.current || last?.type === "prompt") scrollToBottom();
+  }, [last]);
+  const queued = task.queued.length;
+  const queuedBefore = useRef(queued);
+  useEffect(() => {
+    if (queued > queuedBefore.current) scrollToBottom();
+    queuedBefore.current = queued;
+  }, [queued]);
 
   const [older, setOlder] = useState<{ loading: boolean; error: string }>({ loading: false, error: "" });
   const olderState = useRef({ before, busy: false, failed: false });
@@ -613,12 +633,15 @@ function Feed({ task, events, before, onOlder, loading, app, findRequests, onClo
   useEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    let pinned = true;
+    const atBottom = () => el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    pinned.current = atBottom();
     const onScroll = () => {
-      pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+      pinned.current = atBottom();
+      if (pinned.current) scrolledUpTo.delete(task.id);
+      else scrolledUpTo.set(task.id, el.scrollTop);
       if (el.scrollTop < el.clientHeight) void loadOlderRef.current(true);
     };
-    const onLoad = (e: Event) => e.target instanceof HTMLImageElement && pinned && bottom.current?.scrollIntoView({ block: "end" });
+    const onLoad = (e: Event) => e.target instanceof HTMLImageElement && pinned.current && scrollToBottom();
     el.addEventListener("scroll", onScroll, { passive: true });
     el.addEventListener("load", onLoad, true);
     return () => {

@@ -14,7 +14,7 @@ export function Avatar({ profile, size = "sm" }: { profile: Profile; size?: keyo
       </span>
     );
   return (
-    <span aria-hidden className={`${box} font-semibold`} style={tint(profile.name)}>
+    <span aria-hidden className={`${box} leading-none font-semibold`} style={tint(profile.name)}>
       {initials(profile.name)}
     </span>
   );

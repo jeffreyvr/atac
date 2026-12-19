@@ -142,7 +142,7 @@ export function Home({ app }: { app: AppData }) {
 
   return (
     <FileDrop label="Drop to attach" disabled={busy || app.projects.length === 0} onFiles={attachments.add} className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-1 flex-col overflow-y-auto border-border bg-bg lg:mt-2 lg:mr-2 lg:rounded-t-lg lg:border-x lg:border-t lg:group-data-[collapsed]/main:ml-2">
+      <div className="flex flex-1 flex-col overflow-y-auto border-border bg-bg lg:mt-2 lg:mr-2 lg:rounded-t-lg lg:border-x lg:border-t lg:group-data-[collapsed]/main:mt-10.5 lg:group-data-[collapsed]/main:ml-2">
         <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col px-4 pt-3 pb-12 lg:pt-2">
           <section className="space-y-2 lg:my-auto lg:pb-[8vh]">
             <SetupChecklist app={app} />

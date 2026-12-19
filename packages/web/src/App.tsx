@@ -140,13 +140,13 @@ export function App() {
     <div className="flex h-full bg-surface">
       <aside style={{ width: sidebarWidth.width }} className={`safe-top relative hidden shrink-0 flex-col bg-surface ${collapsed ? "" : "lg:flex"}`}>
         <SidebarResizer {...sidebarWidth} />
-        <div data-tauri-drag-region className="flex h-11 shrink-0 items-center gap-0.5 pr-2 pl-4">
+        <div data-tauri-drag-region className="flex h-11 shrink-0 items-center gap-3 pr-4 pl-4">
           <span className="mr-auto font-brand text-[11px] tracking-[0.2em] text-subtle select-none titlebar:invisible">ATAC</span>
           <SidebarControls onSearch={() => setSearching(true)} onToggle={toggleSidebar} />
         </div>
-        <div className="flex items-center gap-0.5 pt-1 pr-2 pb-1 pl-4">
+        <div className="flex h-10 items-center gap-3 pr-4 pl-4">
           <span className="mr-auto text-xs font-medium text-subtle">Projects</span>
-          <Menu align="end" trigger={({ toggle }) => <IconButton icon={ArrowDownUp} label="Sort projects" size="sm" onClick={toggle} />}>
+          <Menu align="end" trigger={({ toggle }) => <IconButton icon={ArrowDownUp} label="Sort projects" size="sm" variant="bare" onClick={toggle} />}>
             {(close) => (
               <>
                 <MenuLabel>Sort projects by</MenuLabel>
@@ -173,7 +173,7 @@ export function App() {
               </>
             )}
           </Menu>
-          <IconButton icon={Plus} label={`New thread (${formatCombo(keys.newThread)})`} size="sm" onClick={() => navigate("/")} />
+          <IconButton icon={Plus} label={`New thread (${formatCombo(keys.newThread)})`} size="sm" variant="bare" onClick={() => navigate("/")} />
         </div>
         <nav className="flex-1 space-y-px overflow-y-auto px-2 pb-3">
           {groups.map(({ project, tasks }) => (
@@ -226,12 +226,8 @@ export function App() {
         className={`safe-top group/main relative flex min-w-0 flex-1 flex-col bg-surface ${route.name === "task" ? "" : "max-lg:bg-bg"}`}
       >
         {collapsed && (
-          <div className="absolute top-1.5 left-2 z-20 hidden gap-0.5 lg:flex titlebar:left-20">
+          <div className="absolute top-1.5 left-4 z-20 hidden h-8 items-center gap-3 lg:flex titlebar:left-20">
             <SidebarControls onSearch={() => setSearching(true)} onToggle={toggleSidebar} collapsed />
-          </div>
-        )}
-        {collapsed && (
-          <div className="absolute bottom-2 left-2 z-20 hidden lg:flex">
             <ProfileButton app={app} />
           </div>
         )}
@@ -260,8 +256,8 @@ function SidebarControls({ onSearch, onToggle, collapsed }: { onSearch(): void; 
   const keys = useBindings();
   return (
     <>
-      <IconButton icon={Search} label={`Search (${formatCombo(keys.search)})`} size="sm" onClick={onSearch} />
-      <IconButton icon={PanelLeft} label={`${collapsed ? "Show" : "Hide"} sidebar (${formatCombo(keys.sidebar)})`} size="sm" onClick={onToggle} />
+      <IconButton icon={Search} label={`Search (${formatCombo(keys.search)})`} size="sm" variant="bare" onClick={onSearch} />
+      <IconButton icon={PanelLeft} label={`${collapsed ? "Show" : "Hide"} sidebar (${formatCombo(keys.sidebar)})`} size="sm" variant="bare" onClick={onToggle} />
     </>
   );
 }
