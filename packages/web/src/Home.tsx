@@ -8,6 +8,7 @@ import {
   AgentOptionsMenu,
   Alert,
   COMPOSER_OPTIONS,
+  MODE_OPTIONS,
   Composer,
   Dialog,
   errorMessage,
@@ -180,7 +181,10 @@ export function Home({ app }: { app: AppData }) {
                   placeholder="What should the agent do?"
                   toolbar={
                     selectedAgent && (
-                      <AgentOptionsMenu side="bottom" options={selectedAgent.options} only={COMPOSER_OPTIONS} value={{ ...selectedAgent.defaults, ...config }} onChange={setConfig} usage={{ quota: selectedAgent.quota }} />
+                      <>
+                        <AgentOptionsMenu side="bottom" options={selectedAgent.options} only={MODE_OPTIONS} value={{ ...selectedAgent.defaults, ...config }} onChange={setConfig} />
+                        <AgentOptionsMenu side="bottom" options={selectedAgent.options} only={COMPOSER_OPTIONS} value={{ ...selectedAgent.defaults, ...config }} onChange={setConfig} usage={{ quota: selectedAgent.quota }} />
+                      </>
                     )
                   }
                 />

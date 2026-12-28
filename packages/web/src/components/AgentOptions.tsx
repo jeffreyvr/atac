@@ -40,3 +40,4 @@ export function AgentOptions({
 }
 
 export const COMPOSER_OPTIONS = ["model", "thought_level"];
+export const MODE_OPTIONS = ["mode"];

@@ -35,6 +35,7 @@ import {
   Alert,
   Button,
   COMPOSER_OPTIONS,
+  MODE_OPTIONS,
   confetti,
   Composer,
   FileDrop,
@@ -810,13 +811,21 @@ function Feed({ task, events, before, onOlder, loading, app, findRequests, onClo
                 onStop={() => act(() => api.cancel(task.id))}
                 toolbar={
                   agent && (
-                    <AgentOptionsMenu
-                      options={agent.options}
-                      only={COMPOSER_OPTIONS}
-                      value={{ ...agent.defaults, ...task.config }}
-                      onChange={(config) => act(() => api.setTaskConfig(task.id, config))}
-                      usage={{ context, quota: agent.quota }}
-                    />
+                    <>
+                      <AgentOptionsMenu
+                        options={agent.options}
+                        only={MODE_OPTIONS}
+                        value={{ ...agent.defaults, ...task.config }}
+                        onChange={(config) => act(() => api.setTaskConfig(task.id, config))}
+                      />
+                      <AgentOptionsMenu
+                        options={agent.options}
+                        only={COMPOSER_OPTIONS}
+                        value={{ ...agent.defaults, ...task.config }}
+                        onChange={(config) => act(() => api.setTaskConfig(task.id, config))}
+                        usage={{ context, quota: agent.quota }}
+                      />
+                    </>
                   )
                 }
                 onSubmit={() =>

@@ -2,7 +2,16 @@ import { agent, ndJsonStream, PROTOCOL_VERSION, type McpServer, type PermissionO
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
 
-const sessions = new Map<string, { cwd: string; config: Record<string, string>; mcpServers: McpServer[] }>();
+const sessions = new Map<string, { cwd: string; config: Record<string, string>; mode: string; mcpServers: McpServer[] }>();
+
+const legacyModes = (currentModeId: string) => ({
+  currentModeId,
+  availableModes: [
+    { id: "ask", name: "Ask" },
+    { id: "code", name: "Code" },
+    { id: "plan", name: "Plan" },
+  ],
+});
 
 async function callMcpTool(server: McpServer, name: string, args: unknown, giveUpAfterMs?: number): Promise<any> {
   if (!("command" in server)) throw new Error("only stdio MCP servers");
@@ -67,8 +76,12 @@ const app = agent({ name: "fake" })
   .onRequest("session/new", ({ params }) => {
     const sessionId = crypto.randomUUID();
     const config = { model: "fast", effort: "low" };
-    sessions.set(sessionId, { cwd: params.cwd, config, mcpServers: params.mcpServers });
-    return { sessionId, configOptions: configOptions(config) };
+    sessions.set(sessionId, { cwd: params.cwd, config, mode: "ask", mcpServers: params.mcpServers });
+    return { sessionId, configOptions: configOptions(config), modes: legacyModes("ask") };
+  })
+  .onRequest("session/set_mode", ({ params }) => {
+    sessions.get(params.sessionId)!.mode = params.modeId;
+    return {};
   })
   .onRequest("session/set_config_option", ({ params }) => {
     const { config } = sessions.get(params.sessionId)!;
@@ -76,8 +89,17 @@ const app = agent({ name: "fake" })
     return { configOptions: configOptions(config) };
   })
   .onRequest("session/prompt", async ({ params, client }) => {
-    const { cwd, config, mcpServers } = sessions.get(params.sessionId)!;
+    const session = sessions.get(params.sessionId)!;
+    const { cwd, config, mcpServers } = session;
     const text = params.prompt.findLast((b) => b.type === "text")?.text ?? "";
+    if (text === "which mode" || text === "leave plan mode") {
+      if (text === "leave plan mode") {
+        session.mode = "code";
+        await client.notify("session/update", { sessionId: params.sessionId, update: { sessionUpdate: "current_mode_update", currentModeId: "code" } });
+      }
+      await client.notify("session/update", { sessionId: params.sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: `mode ${session.mode}` } } });
+      return { stopReason: "end_turn" as const };
+    }
     const used = text.match(/^use (\d+)% of the plan$/);
     if (used) {
       await client.notify("quota/status_update", { pools: quotaPools(Number(used[1])) });

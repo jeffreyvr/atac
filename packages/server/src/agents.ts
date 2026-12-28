@@ -8,6 +8,7 @@ import {
   type PermissionOption,
   type PromptCapabilities,
   type SessionConfigOption,
+  type SessionModeState,
   type SessionUpdate,
   type StopReason,
   type ToolCallUpdate,
@@ -326,13 +327,17 @@ export function parseConfig(value: unknown): AgentConfig {
 export type AgentHandlers = {
   onUpdate(update: SessionUpdate): void;
   onQuota(pools: QuotaPool[]): void;
+  onAgentChangedConfig?(changed: SessionConfigOption[]): void;
   onPermission(toolCall: ToolCallUpdate, options: PermissionOption[], signal: AbortSignal): Promise<string | null>;
   onExit(message: string): void;
 };
 
+const LEGACY_MODE_ID = "mode";
+
 export class AgentProcess {
   private replaying = false;
-  configOptions: SessionConfigOption[] = [];
+  private options: SessionConfigOption[] = [];
+  private modes: SessionModeState | null = null;
   promptCapabilities: PromptCapabilities = {};
 
   private constructor(
@@ -341,6 +346,35 @@ export class AgentProcess {
     readonly sessionId: string,
     readonly resumed: boolean,
   ) {}
+
+  get configOptions(): SessionConfigOption[] {
+    const mode = this.legacyModeOption();
+    return mode ? [...this.options, mode] : this.options;
+  }
+
+  private legacyModeOption(): SessionConfigOption | null {
+    if (!this.modes || this.options.some((o) => o.category === "mode" || o.id === LEGACY_MODE_ID)) return null;
+    return {
+      id: LEGACY_MODE_ID,
+      name: "Mode",
+      category: "mode",
+      type: "select",
+      currentValue: this.modes.currentModeId,
+      options: this.modes.availableModes.map((m) => ({ value: m.id, name: m.name, description: m.description })),
+    };
+  }
+
+  private usesLegacyModes(configId: string) {
+    return configId === LEGACY_MODE_ID && !this.options.some((o) => o.id === LEGACY_MODE_ID);
+  }
+
+  private applyAgentReport(handlers: AgentHandlers, change: () => void) {
+    const before = new Map(this.configOptions.map((o) => [o.id, o.currentValue]));
+    change();
+    if (this.replaying) return;
+    const changed = this.configOptions.filter((o) => before.has(o.id) && before.get(o.id) !== o.currentValue);
+    if (changed.length) handlers.onAgentChangedConfig?.(changed);
+  }
 
   static async start(
     spec: AgentSpec,
@@ -370,7 +404,9 @@ export class AgentProcess {
     let self: AgentProcess | undefined;
     const app = client({ name: "atac" })
       .onNotification("session/update", ({ params }) => {
-        if (params.update.sessionUpdate === "config_option_update" && self) self.configOptions = params.update.configOptions;
+        const update = params.update;
+        if (update.sessionUpdate === "config_option_update" && self) self.applyAgentReport(handlers, () => (self!.options = update.configOptions));
+        if (update.sessionUpdate === "current_mode_update" && self?.modes) self.applyAgentReport(handlers, () => (self!.modes = { ...self!.modes!, currentModeId: update.currentModeId }));
         if (!self?.replaying) handlers.onUpdate(params.update);
       })
       .onNotification("quota/status_update", ({ params }) => handlers.onQuota(params.pools))
@@ -395,7 +431,8 @@ export class AgentProcess {
         self = new AgentProcess(proc, conn, resumeSessionId, true);
         self.replaying = true;
         const loaded = await conn.agent.request("session/load", { sessionId: resumeSessionId, cwd, mcpServers });
-        self.configOptions = loaded.configOptions ?? self.configOptions;
+        self.options = loaded.configOptions ?? self.options;
+        self.modes = loaded.modes ?? self.modes;
         self.promptCapabilities = init.agentCapabilities?.promptCapabilities ?? {};
         self.replaying = false;
         if (init.agentCapabilities?.quota) self.readQuota(handlers);
@@ -403,7 +440,8 @@ export class AgentProcess {
       }
       const created = await conn.agent.request("session/new", { cwd, mcpServers });
       self = new AgentProcess(proc, conn, created.sessionId, false);
-      self.configOptions = created.configOptions ?? [];
+      self.options = created.configOptions ?? [];
+      self.modes = created.modes ?? null;
       self.promptCapabilities = init.agentCapabilities?.promptCapabilities ?? {};
       if (init.agentCapabilities?.quota) self.readQuota(handlers);
       return self;
@@ -425,11 +463,16 @@ export class AgentProcess {
   }
 
   async setConfig(configId: string, value: string | boolean) {
+    if (this.usesLegacyModes(configId) && this.modes) {
+      await this.conn.agent.request("session/set_mode", { sessionId: this.sessionId, modeId: String(value) });
+      this.modes = { ...this.modes, currentModeId: String(value) };
+      return;
+    }
     const res = await this.conn.agent.request(
       "session/set_config_option",
       typeof value === "boolean" ? { sessionId: this.sessionId, configId, type: "boolean", value } : { sessionId: this.sessionId, configId, value },
     );
-    this.configOptions = res.configOptions;
+    this.options = res.configOptions;
   }
 
   private briefed = false;

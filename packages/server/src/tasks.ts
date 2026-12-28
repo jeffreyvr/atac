@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { selectChoices, type AgentConfig, type PermissionOption, type Project, type SecretRequestItem, type Task, type TaskEvent, type TaskEventData, type TaskStatus, type ToolCallUpdate } from "@atac/shared";
+import { selectChoices, type AgentConfig, type PermissionOption, type Project, type SessionConfigOption, type SecretRequestItem, type Task, type TaskEvent, type TaskEventData, type TaskStatus, type ToolCallUpdate } from "@atac/shared";
 import { existsSync, statSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { AgentProcess, parseConfig, type AgentStore } from "./agents.ts";
@@ -348,6 +348,7 @@ export class TaskManager {
       {
         onUpdate: (update) => this.append(taskId, { type: "update", update }),
         onQuota: (pools) => this.agentStore.reportQuota(row.agent_id, pools),
+        onAgentChangedConfig: (changed) => this.agentChangedConfig(taskId, changed),
         onPermission: (toolCall, options, signal) => this.askPermission(taskId, toolCall, options, signal),
         onExit: (message) => {
           this.agents.delete(taskId);
@@ -392,6 +393,16 @@ export class TaskManager {
     if (row.status === "merged" || row.status === "discarded") throw new UserError("This task is closed");
     this.db.run("UPDATE tasks SET config = ? WHERE id = ?", [JSON.stringify(parseConfig(config)), taskId]);
     this.setStatus(taskId, row.status);
+    const agent = this.agents.get(taskId);
+    if (agent) void this.applyConfig(this.row(taskId), agent);
+  }
+
+  private agentChangedConfig(taskId: string, changed: SessionConfigOption[]) {
+    const config = JSON.parse(this.row(taskId).config) as AgentConfig;
+    for (const o of changed) config[o.id] = o.currentValue;
+    this.db.run("UPDATE tasks SET config = ? WHERE id = ?", [JSON.stringify(config), taskId]);
+    const task = this.getTask(taskId);
+    for (const l of this.listeners) l.onTask(task);
   }
 
   private askPermission(taskId: string, toolCall: ToolCallUpdate, options: PermissionOption[], signal: AbortSignal): Promise<string | null> {

@@ -322,6 +322,7 @@ test("agents report their options, and tasks run with the agent's defaults and t
   expect(probed.options.map((o: any) => [o.id, o.currentValue])).toEqual([
     ["model", "fast"],
     ["effort", "low"],
+    ["mode", "ask"],
   ]);
   await call("POST", `/api/agents/${added.id}`, { defaults: { model: "smart", effort: "missing" } });
 
@@ -349,6 +350,26 @@ test("agents report their options, and tasks run with the agent's defaults and t
 
   expect((await call("DELETE", `/api/agents/${added.id}`)).status).toBe(200);
   expect((await call("GET", "/api/agents")).body.map((a: any) => a.id)).toEqual(["claude", "fake"]);
+});
+
+test("tasks set an agent's mode, and keep the mode the agent switches to on its own", async () => {
+  const [project] = (await call("GET", "/api/projects")).body;
+  const task = (await call("POST", "/api/tasks", { projectId: project.id, agentId: "fake", prompt: "which mode", config: { mode: "plan" } })).body;
+  const replies = async () => ((await call("GET", `/api/tasks/${task.id}/events`)).body as any[]).filter((e) => e.update?.sessionUpdate === "agent_message_chunk").map((e) => e.update.content.text);
+  const reply = (turn: number) => until(async () => (await replies())[turn]);
+  const idle = () => until(async () => ((await call("GET", `/api/tasks/${task.id}`)).body.status === "idle" ? true : undefined));
+  expect(await reply(0)).toBe("mode plan");
+  await idle();
+
+  await call("POST", `/api/tasks/${task.id}/prompt`, { text: "leave plan mode" });
+  expect(await reply(1)).toBe("mode code");
+  await idle();
+  expect((await call("GET", `/api/tasks/${task.id}`)).body.config.mode).toBe("code");
+
+  await call("POST", `/api/tasks/${task.id}/prompt`, { text: "which mode" });
+  expect(await reply(2)).toBe("mode code");
+  await idle();
+  await call("POST", `/api/tasks/${task.id}/discard`);
 });
 
 test("archiving hides a task without touching its work, and deleting erases it with its worktree and branch", async () => {

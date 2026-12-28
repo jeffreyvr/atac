@@ -19,7 +19,7 @@ export { Tab, Tabs } from "./Tabs.tsx";
 export { StepSlider } from "./StepSlider.tsx";
 export { CopyButton, copyText } from "./CopyButton.tsx";
 export { FindBar } from "./FindBar.tsx";
-export { AgentOptions, COMPOSER_OPTIONS } from "./AgentOptions.tsx";
+export { AgentOptions, COMPOSER_OPTIONS, MODE_OPTIONS } from "./AgentOptions.tsx";
 export { AgentLogo } from "./AgentLogo.tsx";
 export { AgentOptionsMenu } from "./AgentOptionsMenu.tsx";
 export { TerminalKeys, type TerminalKey } from "./TerminalKeys.tsx";

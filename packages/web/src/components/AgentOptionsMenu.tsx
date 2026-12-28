@@ -10,7 +10,7 @@ function triggerLabel(shown: SessionConfigOption[], current: (o: SessionConfigOp
   const parts = shown.flatMap((o) => {
     const value = current(o);
     if (o.type === "boolean") return value === true ? [o.name] : [];
-    if (value === "default") return o.category === "model" ? ["Default model"] : [];
+    if (value === "default" && o.category !== "mode") return o.category === "model" ? ["Default model"] : [];
     const choice = selectChoices(o).find((c) => c.value === String(value));
     return [shortName(choice?.name ?? String(value))];
   });
