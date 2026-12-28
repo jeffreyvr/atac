@@ -67,6 +67,8 @@ export function agentBinDirs(): string[] {
   ];
 }
 
+const CODEX_ACP = "@agentclientprotocol/codex-acp@2.15.0";
+
 const PRESETS: PresetDef[] = [
   {
     id: "claude",
@@ -82,9 +84,9 @@ const PRESETS: PresetDef[] = [
     name: "Codex",
     description: "OpenAI's coding agent, with your ChatGPT plan or API key",
     bin: "codex-acp",
-    npx: "@agentclientprotocol/codex-acp@2.15.0",
+    npx: CODEX_ACP,
     install: "Run `codex login` once on this server, or set OPENAI_API_KEY.",
-    installLine: npmInstallUnlessPresent("codex", "@openai/codex"),
+    installLine: `{ ${npmInstallUnlessPresent("codex", "@openai/codex")}; } && { ${npmInstallUnlessPresent("codex-acp", CODEX_ACP)}; }`,
     loginLine: "codex login",
     remoteLoginLine: "codex login --device-auth",
   },

@@ -13,7 +13,8 @@ afterAll(() => {
 
 const tools = join(root, "tools");
 mkdirSync(tools);
-const fakeInstall = (dir: string) => `mkdir -p "${dir}" && printf '#!/bin/sh\\n' >"${dir}/codex" && chmod +x "${dir}/codex"`;
+const fakeInstall = (dir: string) =>
+  `bin=codex; case "$*" in *codex-acp*) bin=codex-acp;; esac; mkdir -p "${dir}" && printf '#!/bin/sh\\n' >"${dir}/$bin" && chmod +x "${dir}/$bin"`;
 const fakeNpm = `#!/bin/sh
 if [ "$1" = prefix ]; then echo "$FAKE_PREFIX"; exit; fi
 [ "$1 $2 $3" = "install -g --prefix" ] || exit 2
@@ -31,7 +32,7 @@ chmodSync(join(root, "readonly"), 0o555);
 function setup(name: string, opts: { prefix?: string; tools: string[] }) {
   const home = join(root, name);
   mkdirSync(home);
-  const proc = Bun.spawnSync([Bun.which("bash")!, "-c", `${presetInstallLine("codex")} && command -v codex`], {
+  const proc = Bun.spawnSync([Bun.which("bash")!, "-c", `${presetInstallLine("codex")} && command -v codex-acp >/dev/null && command -v codex`], {
     env: { HOME: home, FAKE_PREFIX: opts.prefix ?? "", PATH: [...opts.tools, "coreutils-only"].map((t) => join(tools, t)).join(":") },
   });
   return { home, exitCode: proc.exitCode, found: proc.stdout.toString().trim(), stderr: proc.stderr.toString() };
@@ -55,12 +56,22 @@ test("uses bun when there is no npm", () => {
   expect(r.found).toBe(join(r.home, ".bun/bin/codex"));
 });
 
-test("skips the install when the CLI is already on PATH", () => {
+test("skips the install when the CLI and its adapter are already on PATH", () => {
   mkdirSync(join(tools, "present"));
-  writeFileSync(join(tools, "present/codex"), "#!/bin/sh\n", { mode: 0o755 });
+  for (const bin of ["codex", "codex-acp"]) writeFileSync(join(tools, "present", bin), "#!/bin/sh\n", { mode: 0o755 });
   const r = setup("present", { prefix: join(root, "unused"), tools: ["npm", "present"] });
   expect(r.found).toBe(join(tools, "present/codex"));
   expect(existsSync(join(root, "unused"))).toBe(false);
+});
+
+test("installs only the adapter when the CLI is already on PATH", () => {
+  mkdirSync(join(tools, "cli-only"));
+  writeFileSync(join(tools, "cli-only/codex"), "#!/bin/sh\n", { mode: 0o755 });
+  const prefix = join(root, "adapter-prefix");
+  const r = setup("cli-only", { prefix, tools: ["npm", "cli-only"] });
+  expect(r.found).toBe(join(tools, "cli-only/codex"));
+  expect(existsSync(join(prefix, "bin/codex-acp"))).toBe(true);
+  expect(existsSync(join(prefix, "bin/codex"))).toBe(false);
 });
 
 test("says to install Node.js when there is neither npm nor bun", () => {
