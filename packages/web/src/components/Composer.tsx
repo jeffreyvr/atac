@@ -49,6 +49,19 @@ export function Composer({
   const recording = dictation.status === "recording";
   const pressedAt = useRef(0);
 
+  // macOS keeps its autocorrect bubble ("Yes ×") over the textarea after we clear it, until the field loses focus.
+  // Blurring and refocusing closes it without moving the caret anywhere. Phones have no such bubble, and blurring
+  // there would flash the keyboard.
+  const submit = () => {
+    if (!canSend) return;
+    const el = ref.current;
+    if (el && document.activeElement === el && !coarsePointer.matches) {
+      el.blur();
+      el.focus();
+    }
+    onSubmit();
+  };
+
   // Short messages get one row, with the buttons beside the text; longer ones move the buttons below. The textarea
   // is the same element in both, so switching never drops focus or the caret.
   const [overflows, setOverflows] = useState(false);
@@ -83,7 +96,7 @@ export function Composer({
       ref={form}
       onSubmit={(e) => {
         e.preventDefault();
-        if (canSend) onSubmit();
+        submit();
       }}
       className={`rounded-3xl border border-border bg-elevated shadow-sm transition-colors focus-within:border-border-strong ${expanded ? "p-2" : "p-1.5"}`}
     >
@@ -112,7 +125,7 @@ export function Composer({
           if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
           if (coarsePointer.matches && !(e.metaKey || e.ctrlKey)) return;
           e.preventDefault();
-          if (canSend) onSubmit();
+          submit();
         }}
         className={`block leading-6 ${expanded ? "order-first basis-full px-2.5 pt-1.5 pb-1" : "order-2 min-w-0 flex-1 px-1.5 py-1"}`}
       />
