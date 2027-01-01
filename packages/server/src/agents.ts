@@ -44,17 +44,20 @@ type PresetDef = {
   bundled?: () => string[];
   install: string;
   installLine?: string;
+  /** Reinstalls the CLI at its latest version even when it is already present, run in a server terminal. */
+  updateLine?: string;
   loginLine?: string;
   /** Signs in when the browser is on another machine, for CLIs whose default sign-in waits for the browser on a localhost callback or opens a browser on the server. */
   remoteLoginLine?: string;
 };
 
 /** Falls back to ~/.local when npm's global folder isn't writable because Debian and Ubuntu login shells put ~/.local/bin on PATH. */
-const npmInstallUnlessPresent = (bin: string, pkg: string) =>
-  `command -v ${bin} >/dev/null || if command -v npm >/dev/null; then ` +
+const npmInstall = (pkg: string) =>
+  `if command -v npm >/dev/null; then ` +
   `atac_prefix="$(npm prefix -g)"; atac_dir="$atac_prefix/lib/node_modules"; while [ ! -e "$atac_dir" ]; do atac_dir="$(dirname "$atac_dir")"; done; ` +
   `[ -w "$atac_dir" ] || atac_prefix="$HOME/.local"; npm install -g --prefix "$atac_prefix" ${pkg} && export PATH="$atac_prefix/bin:$PATH"; ` +
   `elif command -v bun >/dev/null; then bun add -g ${pkg} && export PATH="$HOME/.bun/bin:$PATH"; else echo "Install Node.js to set up this agent"; false; fi`;
+const npmInstallUnlessPresent = (bin: string, pkg: string) => `command -v ${bin} >/dev/null || ${npmInstall(pkg)}`;
 
 export function agentBinDirs(): string[] {
   const { NPM_CONFIG_PREFIX, ATAC_HOME } = process.env;
@@ -87,6 +90,7 @@ const PRESETS: PresetDef[] = [
     npx: CODEX_ACP,
     install: "Run `codex login` once on this server, or set OPENAI_API_KEY.",
     installLine: `{ ${npmInstallUnlessPresent("codex", "@openai/codex")}; } && { ${npmInstallUnlessPresent("codex-acp", CODEX_ACP)}; }`,
+    updateLine: `${npmInstall("@openai/codex@latest")} && ${npmInstall(CODEX_ACP)} && codex --version`,
     loginLine: "codex login",
     remoteLoginLine: "codex login --device-auth",
   },
@@ -99,6 +103,7 @@ const PRESETS: PresetDef[] = [
     npx: "@xai-official/grok@1.0.112",
     install: "Run `grok` once on this server to sign in.",
     installLine: npmInstallUnlessPresent("grok", "@xai-official/grok@1.0.112"),
+    updateLine: `${npmInstall("@xai-official/grok@latest")} && grok --version`,
     loginLine: "grok",
   },
   {
@@ -110,6 +115,7 @@ const PRESETS: PresetDef[] = [
     install: "Run `agy login` once on this server to sign in.",
     // Use braces, not a subshell, so the PATH export reaches the `&& agy login` chained after it.
     installLine: 'command -v agy >/dev/null || { curl -fsSL https://antigravity.google/cli/install.sh | bash && export PATH="$HOME/.local/bin:$PATH"; }',
+    updateLine: 'curl -fsSL https://antigravity.google/cli/install.sh | bash && export PATH="$HOME/.local/bin:$PATH" && agy --version',
     loginLine: "agy login",
     remoteLoginLine: "agy login --no-browser",
   },
@@ -121,6 +127,7 @@ const PRESETS: PresetDef[] = [
     args: ["acp"],
     install: "Install it from opencode.ai, then run `opencode auth login`.",
     installLine: npmInstallUnlessPresent("opencode", "opencode-ai"),
+    updateLine: `${npmInstall("opencode-ai@latest")} && opencode --version`,
     loginLine: "opencode auth login",
   },
 ];
@@ -180,7 +187,7 @@ export class AgentStore {
   }
 
   presets(): AgentPreset[] {
-    return PRESETS.map((def) => ({ id: def.id, name: def.name, description: def.description, install: def.install, setup: setupLine(def), ...resolvePreset(def) }));
+    return PRESETS.map((def) => ({ id: def.id, name: def.name, description: def.description, install: def.install, setup: setupLine(def), update: def.updateLine ?? null, ...resolvePreset(def) }));
   }
 
   list(): AgentInfo[] {
@@ -219,6 +226,12 @@ export class AgentStore {
     const def = PRESETS.find((p) => p.id === this.get(id).preset);
     const line = def && setupLine(def, remote);
     if (!line) throw new UserError("Set this agent up from a terminal on the server");
+    return line;
+  }
+
+  updateCommand(id: string): string {
+    const line = PRESETS.find((p) => p.id === this.get(id).preset)?.updateLine;
+    if (!line) throw new UserError("Update this agent from a terminal on the server");
     return line;
   }
 

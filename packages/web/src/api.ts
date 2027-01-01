@@ -75,6 +75,7 @@ export const api = {
   updateAgent: (id: string, input: { name?: string; command?: string; defaults?: AgentConfig }) => post<AgentInfo>(`/api/agents/${id}`, input),
   probeAgent: (id: string) => post<AgentInfo>(`/api/agents/${id}/probe`),
   setupAgent: (id: string) => post<AgentSetup>(`/api/agents/${id}/setup`),
+  upgradeAgent: (id: string) => post<AgentSetup>(`/api/agents/${id}/update`),
   refreshAgent: (id: string) => post<AgentInfo>(`/api/agents/${id}/refresh`),
   removeAgent: (id: string) => del(`/api/agents/${id}`),
   projects: () => get<Project[]>("/api/projects"),

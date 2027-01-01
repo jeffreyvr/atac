@@ -205,14 +205,14 @@ export function startServer(opts: ServerOptions) {
       return json({ ok: true });
     }
     if (path === "/api/agents/presets" && req.method === "GET") return json(agents.presets());
-    if ((m = path.match(/^\/api\/agents\/([\w-]+)(?:\/(probe|setup|refresh))?$/))) {
+    if ((m = path.match(/^\/api\/agents\/([\w-]+)(?:\/(probe|setup|update|refresh))?$/))) {
       const [, id, action] = m as [string, string, string | undefined];
       if (req.method === "POST" && action === "probe") return json(await agents.probe(id));
-      if (req.method === "POST" && action === "setup") {
+      if (req.method === "POST" && (action === "setup" || action === "update")) {
         const agent = agents.get(id);
         return json({ scope: AGENT_SETUP, terminal: terminals.create(AGENT_SETUP, false, {
             name: agent.name,
-            command: agents.setupCommand(id, browserIsRemote(req, url)),
+            command: action === "update" ? agents.updateCommand(id) : agents.setupCommand(id, browserIsRemote(req, url)),
             unwatchedMs: SETUP_UNWATCHED_MS,
           }) });
       }

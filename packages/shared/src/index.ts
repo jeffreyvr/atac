@@ -60,6 +60,8 @@ export type AgentPreset = {
   install: string;
   /** Shell line that installs the CLI if needed and starts its sign-in, run in a server terminal. */
   setup: string | null;
+  /** Shell line that updates the CLI to its latest version, run in a server terminal. Null when ATAC updates it or it can't update it. */
+  update: string | null;
 };
 
 export type TaskEvent = { seq: number; ts: number } & TaskEventData;

@@ -74,6 +74,26 @@ test("installs only the adapter when the CLI is already on PATH", () => {
   expect(existsSync(join(prefix, "bin/codex"))).toBe(false);
 });
 
+test("update reinstalls the CLI and its adapter even when both are already on PATH", () => {
+  mkdirSync(join(tools, "update-present"));
+  for (const bin of ["codex", "codex-acp"]) writeFileSync(join(tools, "update-present", bin), "#!/bin/sh\necho 1.0.0\n", { mode: 0o755 });
+  const store = new AgentStore(openDb(join(root, "update.db")), join(root, "update-probe"));
+  store.add({ preset: "codex" });
+  const prefix = join(root, "update-prefix");
+  const proc = Bun.spawnSync([Bun.which("bash")!, "-c", store.updateCommand("codex")], {
+    env: { HOME: join(root, "update-home"), FAKE_PREFIX: prefix, PATH: ["npm", "update-present", "coreutils-only"].map((t) => join(tools, t)).join(":") },
+  });
+  expect(proc.exitCode).toBe(0);
+  expect(existsSync(join(prefix, "bin/codex"))).toBe(true);
+  expect(existsSync(join(prefix, "bin/codex-acp"))).toBe(true);
+});
+
+test("Claude Code has no update command because ATAC bundles it", () => {
+  const store = new AgentStore(openDb(join(root, "claude.db")), join(root, "claude-probe"));
+  store.add({ preset: "claude" });
+  expect(() => store.updateCommand("claude")).toThrow("Update this agent from a terminal on the server");
+});
+
 test("says to install Node.js when there is neither npm nor bun", () => {
   const r = setup("neither", { tools: [] });
   expect(r.exitCode).not.toBe(0);

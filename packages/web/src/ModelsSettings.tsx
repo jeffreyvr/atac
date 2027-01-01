@@ -6,29 +6,31 @@ import type { AppData } from "./App.tsx";
 import { AgentLogo, AgentOptions, Alert, Button, errorMessage, IconButton, Input, Loader, Menu, MenuItem, MenuSeparator } from "./components/index.ts";
 import { TerminalView } from "./TerminalPanel.tsx";
 
+type SetupKind = "setup" | "update";
+
 export function ModelsSettings({ app }: { app: AppData }) {
   const [presets, setPresets] = useState<AgentPreset[] | null>(null);
   const [probing, setProbing] = useState<Set<string>>(new Set());
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [setups, setSetups] = useState<Record<string, AgentSetup>>({});
+  const [setups, setSetups] = useState<Record<string, { kind: SetupKind; setup: AgentSetup }>>({});
 
   const loadPresets = () => api.agentPresets().then(setPresets);
   useEffect(() => void loadPresets(), []);
 
   const setError = (id: string, message: string) => setErrors(({ [id]: _, ...rest }) => (message ? { ...rest, [id]: message } : rest));
 
-  async function startSetup(id: string) {
+  async function startSetup(id: string, kind: SetupKind = "setup") {
     setError(id, "");
     try {
-      const setup = await api.setupAgent(id);
-      setSetups((x) => ({ ...x, [id]: setup }));
+      const setup = await (kind === "update" ? api.upgradeAgent(id) : api.setupAgent(id));
+      setSetups((x) => ({ ...x, [id]: { kind, setup } }));
     } catch (e) {
       setError(id, errorMessage(e));
     }
   }
 
   async function finishSetup(id: string) {
-    const setup = setups[id];
+    const setup = setups[id]?.setup;
     setSetups(({ [id]: _, ...rest }) => rest);
     if (setup) void closeTerminal(setup.scope, setup.terminal.id).catch(() => {});
     const agent = await api.refreshAgent(id).catch(() => null);
@@ -77,8 +79,10 @@ export function ModelsSettings({ app }: { app: AppData }) {
               onError={(message) => setError(a.id, message)}
               onProbe={() => probe(a.id)}
               onAddAnother={() => add({ preset: a.preset! })}
-              setup={setups[a.id]}
+              setup={setups[a.id]?.setup}
+              setupKind={setups[a.id]?.kind}
               onSetup={() => startSetup(a.id)}
+              onUpdate={() => startSetup(a.id, "update")}
               onSetupDone={() => finishSetup(a.id)}
             />
           );
@@ -124,7 +128,9 @@ function AgentRow({
   onProbe,
   onAddAnother,
   setup,
+  setupKind,
   onSetup,
+  onUpdate,
   onSetupDone,
 }: {
   agent: AgentInfo;
@@ -136,7 +142,9 @@ function AgentRow({
   onProbe(): void;
   onAddAnother(): Promise<void>;
   setup?: AgentSetup;
+  setupKind?: SetupKind;
   onSetup(): void;
+  onUpdate(): void;
   onSetupDone(): void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -158,7 +166,7 @@ function AgentRow({
       : (preset?.description ?? "");
 
   let status: ReactNode;
-  if (setup) status = <Status busy>Setting up</Status>;
+  if (setup) status = <Status busy>{setupKind === "update" ? "Updating" : "Setting up"}</Status>;
   else if (unsupported) status = <Status>Unsupported</Status>;
   else if (needsSetup && preset?.setup)
     status = (
@@ -187,6 +195,11 @@ function AgentRow({
                   Sign in
                 </MenuItem>
               )}
+              {preset?.update && !needsSetup && !setup && (
+                <MenuItem icon={<RefreshCw className="size-4" />} onClick={() => (close(), onUpdate())}>
+                  Update
+                </MenuItem>
+              )}
               {preset && (
                 <MenuItem icon={<Plus className="size-4" />} onClick={() => (close(), void act(onAddAnother))}>
                   Add another
@@ -202,7 +215,7 @@ function AgentRow({
       </Row>
       {(setup || editing || error) && (
         <div className="space-y-3 px-3 pb-3">
-          {setup && <SetupTerminal agent={agent} setup={setup} onDone={onSetupDone} />}
+          {setup && <SetupTerminal agent={agent} setup={setup} kind={setupKind} onDone={onSetupDone} />}
           {editing && (
             <EditAgent
               agent={agent}
@@ -254,11 +267,11 @@ function PresetRow({ preset, onAdd }: { preset: AgentPreset; onAdd(): Promise<vo
   );
 }
 
-function SetupTerminal({ agent, setup, onDone }: { agent: AgentInfo; setup: AgentSetup; onDone(): void }) {
+function SetupTerminal({ agent, setup, kind, onDone }: { agent: AgentInfo; setup: AgentSetup; kind?: SetupKind; onDone(): void }) {
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-subtle">Installing and signing in to {agent.name}. Follow the steps in the terminal.</span>
+        <span className="text-xs font-medium text-subtle">{kind === "update" ? `Updating ${agent.name}. Choose Done when it finishes.` : `Installing and signing in to ${agent.name}. Follow the steps in the terminal.`}</span>
         <Button size="sm" variant="primary" icon={Check} onClick={onDone}>
           Done
         </Button>

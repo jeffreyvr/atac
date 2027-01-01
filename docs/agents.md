@@ -20,6 +20,14 @@ If you picked agents in the installer, they're already installed and added. To s
 
 To pick an agent's default model and reasoning level, open its actions menu and choose Edit. Every task can change them.
 
+## Update an agent
+
+1. Open Settings, Models.
+2. Open the agent's actions menu and choose Update.
+3. Wait for the terminal to finish, then choose Done. ATAC checks the agent again.
+
+Claude Code has no Update item. It updates with ATAC.
+
 ## Other agents
 
 ATAC works with any agent that supports ACP, the Agent Client Protocol. To add one that isn't in the list, choose Add a custom command in Settings, Models, then enter its name and the command that starts it.
